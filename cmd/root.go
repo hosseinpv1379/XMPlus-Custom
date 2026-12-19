@@ -22,8 +22,15 @@ import (
 var (
 	cfgFile string
 	rootCmd = &cobra.Command{
-		Use: "XMPlus",
+		Use:  "XMPlus",
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
+			if cfgFile == "" && path.Base(os.Args[0]) == "xmplus" {
+				if err := terminalMenu(); err != nil {
+					log.Fatal(err)
+				}
+				return
+			}
 			if err := run(); err != nil {
 				log.Fatal(err)
 			}
@@ -68,6 +75,13 @@ func getConfig() *viper.Viper {
 }
 
 func run() error {
+	// Install the shortcut even if a panel outage prevents startup.
+	if exe, err := os.Executable(); err == nil && exe == sharedBinary && os.Getenv("XMPLUS_SHARED") == "1" && os.Geteuid() == 0 {
+		if err := linkMenu(sharedBinary); err != nil {
+			fmt.Fprintln(os.Stderr, "Cannot create xmplus shortcut. Use /usr/local/bin/XMPlus menu.")
+		}
+	}
+
 	showVersion()
 
 	config := getConfig()
