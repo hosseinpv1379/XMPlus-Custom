@@ -11,12 +11,19 @@ import (
 // A generation owns private handlers. They are never registered in the
 // global outbound manager, so different nodes can safely reuse a tag.
 type Generation struct {
-	Router   *router.Router
-	Handlers map[string]outbound.Handler
-	active   sync.WaitGroup
+	Router    *router.Router
+	Handlers  map[string]outbound.Handler
+	Pools     map[string]*Pool
+	Monitor   Monitor
+	ProbeTags []string
+	active    sync.WaitGroup
 }
 
 func (g *Generation) Close() {
+	if g.Monitor.cancel != nil {
+		g.Monitor.cancel()
+		<-g.Monitor.done
+	}
 	g.active.Wait()
 	for _, h := range g.Handlers {
 		_ = h.Close()
@@ -71,7 +78,11 @@ func (p *PanelRoutes) pick(tag string, ctx routing.Context) (outbound.Handler, f
 		return nil, nil
 	}
 	if r, err := g.Router.PickRoute(ctx); err == nil {
-		if h := g.Handlers[r.GetOutboundTag()]; h != nil {
+		tag := r.GetOutboundTag()
+		if pool := g.Pools[tag]; pool != nil {
+			return g.Handlers[g.Monitor.choose(pool)], g.active.Done
+		}
+		if h := g.Handlers[tag]; h != nil {
 			return h, g.active.Done
 		}
 	}

@@ -12,18 +12,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/XMPlusDev/XMPlus/app/xdispatcher"
 )
 
 // Only the poller accesses the revision fields. Binding changes share the
 // mutex with publication; no network IO happens under this lock.
 type routingSync struct {
-	mu       sync.Mutex
-	tag      string
-	cancel   context.CancelFunc
-	done     chan struct{}
-	active   int64
-	rejected int64
-	reason   string
+	monitoring bool
+	certPath   string
+	sample     sample
+	generation *xdispatcher.Generation
+	testID     string
+	mu         sync.Mutex
+	tag        string
+	cancel     context.CancelFunc
+	done       chan struct{}
+	active     int64
+	rejected   int64
+	reason     string
 }
 
 var routeHTTP = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -107,6 +114,9 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		req.Header.Set("X-XM-Node-Key", c.clientInfo.Key)
 	}
 	req.Header.Set("X-XM-Token", c.config.RoutingToken)
+	if c.dispatcher != nil {
+		req.Header.Set("X-XM-Health", c.health())
+	}
 	req.Header.Set("X-XM-Active", strconv.FormatInt(p.active, 10))
 	req.Header.Set("X-XM-Rejected", strconv.FormatInt(p.rejected, 10))
 	req.Header.Set("X-XM-Reason", p.reason)
@@ -117,6 +127,14 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 204 {
+		if p.generation != nil && res.Header.Get("X-XM-Monitor") == "1" && len(p.generation.Pools) == 0 && !p.monitoring {
+			p.generation.StartMonitor(p.generation.ProbeTags)
+			p.monitoring = true
+		}
+		if id := res.Header.Get("X-XM-Test"); id != "" && id != p.testID && p.generation != nil {
+			p.testID = id
+			p.generation.Monitor.Test(id)
+		}
 		return nil
 	}
 	if res.StatusCode != 200 {
@@ -140,6 +158,11 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		p.reason = err.Error()
 		return err
 	}
+	p.monitoring = g != nil && (res.Header.Get("X-XM-Monitor") == "1" || len(g.Pools) > 0)
+	if p.monitoring {
+		g.StartMonitor(g.ProbeTags)
+	}
+	p.generation = g
 	p.mu.Lock()
 	c.dispatcher.Panel.Replace(p.tag, g)
 	p.mu.Unlock()

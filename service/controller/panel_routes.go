@@ -152,7 +152,7 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 	default:
 		return nil, fmt.Errorf("invalid-strategy")
 	}
-	g := &xdispatcher.Generation{Handlers: make(map[string]outbound.Handler)}
+	g := &xdispatcher.Generation{Pools: make(map[string]*xdispatcher.Pool), Handlers: make(map[string]outbound.Handler)}
 	defer func() {
 		if recover() != nil {
 			result = nil
@@ -162,7 +162,11 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 			g.Close()
 		}
 	}()
+	eligible := map[string]bool{}
 	for i, o := range doc.Outbounds {
+		if o.Protocol != "blackhole" {
+			eligible[o.Tag] = true
+		}
 		bad := fmt.Errorf("outbound-%d", i+1)
 		fields, ok := outboundFields[o.Protocol]
 		if !ok || !tagPattern.MatchString(o.Tag) || g.Handlers[o.Tag] != nil {
@@ -209,10 +213,34 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 	for i, rule := range doc.Routing.Rules {
 		var meta struct {
 			OutboundTag string
+			Pool        *xdispatcher.Pool
 			Type        string
 		}
-		if !allowedFields(rule, "type outboundTag domain ip port network sourceIP sourcePort protocol") || json.Unmarshal(rule, &meta) != nil || g.Handlers[meta.OutboundTag] == nil || (meta.Type != "" && meta.Type != "field") {
+		if !allowedFields(rule, "type outboundTag pool domain ip port network sourceIP sourcePort protocol") || json.Unmarshal(rule, &meta) != nil || g.Handlers[meta.OutboundTag] == nil || (meta.Type != "" && meta.Type != "field") {
 			return nil, fmt.Errorf("rule-%d", i+1)
+		}
+		if pool := meta.Pool; pool != nil {
+			bad := fmt.Errorf("rule-%d", i+1)
+			if len(pool.Tags) < 2 || len(pool.Tags) > 64 || pool.Tags[0] != meta.OutboundTag || (pool.Mode != "fastest" && pool.Mode != "backup" && pool.Mode != "balanced") {
+				return nil, bad
+			}
+			seen := map[string]bool{}
+			for _, t := range pool.Tags {
+				if !eligible[t] || seen[t] {
+					return nil, bad
+				}
+				seen[t] = true
+			}
+			// A colon cannot occur in a user tag.
+			key := fmt.Sprintf("pool:%d", i)
+			g.Pools[key] = pool
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(rule, &fields) != nil || !allowedFields(fields["pool"], "mode tags") {
+				return nil, bad
+			}
+			delete(fields, "pool")
+			fields["outboundTag"], _ = json.Marshal(key)
+			rule, _ = json.Marshal(fields)
 		}
 		rc.RuleList = append(rc.RuleList, rule)
 	}
@@ -227,6 +255,11 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 	g.Router = r
 	if r.Start() != nil {
 		return nil, fmt.Errorf("router-start")
+	}
+	for _, o := range doc.Outbounds {
+		if eligible[o.Tag] {
+			g.ProbeTags = append(g.ProbeTags, o.Tag)
+		}
 	}
 	return g, nil
 }

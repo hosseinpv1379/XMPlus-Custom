@@ -76,6 +76,7 @@ func (c *Controller) Start() error {
 		return err
 	}
 	c.nodeInfo = newNodeInfo
+	c.recordCertPath()
 	c.recoverKey()
 	c.Tag = c.buildNodeTag()
 
@@ -264,6 +265,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 
 			// Add new tag
 			c.nodeInfo = newNodeInfo
+			c.recordCertPath()
 			c.Tag = c.buildNodeTag()
 			c.moveRouting(c.Tag)
 			err = c.addNewTag(newNodeInfo)

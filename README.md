@@ -52,3 +52,11 @@ Custom 5 checks the matching panel at startup and on the regular node refresh (a
 ## Panel upgrades
 
 Upgrade earlier managed nodes once using the matching panel's bootstrap command. Custom 6 polls for an explicit admin request during node refresh. The service needs root, Linux AMD64, systemd-run with --collect, flock, and outbound HTTPS to the GitHub API and release assets. Only newer stable v1.4.0-custom.N releases in hosseinpv1379/XMPlus-Custom are eligible. The node checks GitHub's asset SHA-256 before switching binaries. A transient unit restarts just that node and restores its previous binary if startup fails. Connections may drop briefly. Check the reported running version after restart. A missing confirmation requires checking connectivity and the system journal.
+
+## Custom 7 monitoring and route groups
+
+On managed nodes the panel can display host CPU, memory, root filesystem usage, aggregate network rates, uptime, active Xray dispatches and certificate expiry when available. Dashboard data is sent with the authenticated routing poll. A confirmed restart request is limited to the local installer-managed systemd unit.
+
+Enabled panel outbounds except Block are tested through their actual handlers approximately every 30 seconds. The check requests an HTTPS 204 response from www.gstatic.com, with cp.cloudflare.com as a second target. Times include connection setup. Failed probes do not prove that every destination is unreachable. The panel receives only timing and health data, not browsing history.
+
+Rules can use a pool with mode fastest, backup (first healthy member in priority order) or balanced (round robin across healthy members). New connections fail closed while all members are unavailable. Existing connections are not migrated. As before, a restart without access to the panel cannot recover an in-memory routing policy. Keep essential restrictions in the base configuration.

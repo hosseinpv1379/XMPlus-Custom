@@ -143,25 +143,25 @@ func upgrade(id int, wd, bin string) string {
 	return "restarting"
 }
 
-func (c *Controller) upgradeReport(state, job string) string {
+func (c *Controller) upgradeReport(state, job string) keyPlan {
 	i := c.clientInfo
-	payload, _ := json.Marshal(map[string]string{"action": "backend", "version": release.Tag, "state": state, "job": job})
+	payload, _ := json.Marshal(map[string]string{"action": "backend", "version": release.Tag, "state": state, "job": job, "started": strconv.FormatInt(c.startAt.UnixNano(), 10)})
 	req, err := http.NewRequest("POST", fmt.Sprintf("%s/api/vless/%d", strings.TrimRight(i.APIHost, "/"), i.NodeID), bytes.NewReader(payload))
 	if err != nil {
-		return ""
+		return keyPlan{}
 	}
 	req.Header.Set("X-XM-Node-Key", i.Key)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := routeHTTP.Do(req)
 	if err != nil {
-		return ""
+		return keyPlan{}
 	}
 	defer res.Body.Close()
 	var p keyPlan
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&p) != nil || p.Node != i.NodeID || p.Action != "upgrade" {
-		return ""
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&p) != nil || p.Node != i.NodeID || (p.Action != "upgrade" && p.Action != "restart") {
+		return keyPlan{}
 	}
-	return p.Job
+	return p
 }
 
 func (c *Controller) pollUpgrade() {
@@ -174,8 +174,17 @@ func (c *Controller) pollUpgrade() {
 	if wd != fmt.Sprintf("/etc/XMPlus/%d", i.NodeID) || bin != fmt.Sprintf("/usr/local/bin/XMPlus-%d", i.NodeID) {
 		return
 	}
-	job := c.upgradeReport("poll", "")
+	plan := c.upgradeReport("poll", "")
+	job := plan.Job
 	if job == "" {
+		return
+	}
+	if plan.Action == "restart" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if exec.CommandContext(ctx, "systemctl", "--no-block", "restart", fmt.Sprintf("XMPlus-%d.service", i.NodeID)).Run() != nil {
+			c.upgradeReport("failed", job)
+		}
 		return
 	}
 	if result := upgrade(i.NodeID, wd, bin); result != "restarting" {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xtls/xray-core/app/dispatcher"
@@ -93,6 +94,7 @@ func (r *cachedReader) Interrupt() {
 
 // DefaultDispatcher is a default implementation of Dispatcher.
 type DefaultDispatcher struct {
+	Connections atomic.Int64
 	Panel       PanelRoutes
 	ohm         outbound.Manager
 	router      routing.Router
@@ -425,8 +427,13 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 			common.Interrupt(link.Reader)
 			return
 		}
-	} else if h, release := d.Panel.pick(inTag, routingLink); h != nil {
+	} else if h, release := d.Panel.pick(inTag, routingLink); release != nil {
 		defer release()
+		if h == nil {
+			common.Close(link.Writer)
+			common.Interrupt(link.Reader)
+			return
+		}
 		handler = h
 		isPickRoute = 2
 	} else if d.router != nil {
@@ -477,5 +484,7 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
 		log.Record(accessMessage)
 	}
 
+	d.Connections.Add(1)
+	defer d.Connections.Add(-1)
 	handler.Dispatch(ctx, link)
 }

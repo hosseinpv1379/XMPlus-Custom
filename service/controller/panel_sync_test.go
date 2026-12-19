@@ -170,3 +170,22 @@ func TestPanelProtocols(t *testing.T) {
 		})
 	}
 }
+
+func TestPoolRules(t *testing.T) {
+	out, err := (&conf.OutboundDetourConfig{Tag: "fallback", Protocol: "freedom"}).Build()
+	check(t, err)
+	server := instance(t, nil, out)
+	ctl := &Controller{server: server, clientInfo: api.ClientInfo{NodeID: 3}, dispatcher: server.GetFeature(routing.DispatcherType()).(*xdispatcher.DefaultDispatcher), obm: server.GetFeature(outbound.ManagerType()).(outbound.Manager)}
+	raw := `{"enabled":true,"outbounds":[{"tag":"a","protocol":"freedom"},{"tag":"b","protocol":"http","settings":{"address":"127.0.0.1","port":8080}},{"tag":"deny","protocol":"blackhole"}],"routing":{"domainStrategy":"AsIs","rules":[{"network":"tcp,udp","outboundTag":"a","pool":{"mode":"backup","tags":["a","b"]}}]}}`
+	g, err := ctl.compileRoutes([]byte(raw))
+	check(t, err)
+	defer g.Close()
+	if len(g.ProbeTags) != 2 || g.Pools["pool:0"].Mode != "backup" {
+		t.Fatal("pool not compiled")
+	}
+	for _, bad := range []string{"a", "deny", "missing"} {
+		if _, err := ctl.compileRoutes([]byte(strings.Replace(raw, `"a","b"`, `"a","`+bad+`"`, 1))); err == nil {
+			t.Fatal("invalid group accepted")
+		}
+	}
+}
