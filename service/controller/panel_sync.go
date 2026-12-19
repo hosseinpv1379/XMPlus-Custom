@@ -19,6 +19,7 @@ import (
 // Only the poller accesses the revision fields. Binding changes share the
 // mutex with publication; no network IO happens under this lock.
 type routingSync struct {
+	geo        geoStatus
 	monitoring bool
 	certPath   string
 	sample     sample
@@ -41,6 +42,9 @@ func (c *Controller) startRouting() {
 	p.cancel = cancel
 	p.done = make(chan struct{})
 	p.tag = c.Tag
+	if strings.HasPrefix(c.clientInfo.Key, "xm3_") {
+		p.geo.init(c.clientInfo.NodeID)
+	}
 	// Load the panel policy before registering the first subscription.
 	if err := c.syncRouting(ctx); err != nil {
 		log.Printf("node %d panel routing: %s", c.clientInfo.NodeID, err)
@@ -96,6 +100,10 @@ func (c *Controller) stopRouting() {
 
 func (c *Controller) syncRouting(ctx context.Context) error {
 	p := &c.panel
+	if p.geo.finish() && p.reason == "invalid-rule-or-geodata" {
+		p.rejected = 0
+		p.reason = ""
+	}
 	base, err := url.Parse(strings.TrimRight(c.clientInfo.APIHost, "/"))
 	if err != nil || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" ||
 		(base.Scheme != "https" && !(base.Scheme == "http" && (base.Hostname() == "127.0.0.1" || base.Hostname() == "::1"))) {
@@ -126,6 +134,9 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		return fmt.Errorf("panel unavailable")
 	}
 	defer res.Body.Close()
+	if scoped && (res.StatusCode == 204 || res.StatusCode == 200) {
+		p.geo.request(ctx, res.Header.Get("X-XM-Geo"))
+	}
 	if res.StatusCode == 204 {
 		if p.generation != nil && res.Header.Get("X-XM-Monitor") == "1" && len(p.generation.Pools) == 0 && !p.monitoring {
 			p.generation.StartMonitor(p.generation.ProbeTags)

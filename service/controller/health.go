@@ -111,6 +111,9 @@ func (c *Controller) health() string {
 	if p.generation != nil {
 		data["latency"], data["age"], data["test"] = p.generation.Monitor.Snapshot()
 	}
+	if p.geo.dir != "" {
+		data["geo"] = p.geo
+	}
 	raw, _ := json.Marshal(data)
 	return base64.StdEncoding.EncodeToString(raw)
 }
