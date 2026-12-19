@@ -29,7 +29,7 @@ func TestSetupInputs(t *testing.T) {
 	}
 }
 func TestSetup(t *testing.T) {
-	for _, scenario := range []string{"success", "busy", "existing", "rollback"} {
+	for _, scenario := range []string{"success", "busy", "existing", "rollback", "missing", "mismatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			l, e := net.Listen("tcp", "127.0.0.1:0")
@@ -46,6 +46,12 @@ func TestSetup(t *testing.T) {
 			session := strings.Repeat("b", 64)
 			var events []string
 			var public string
+			key, err := ecdh.X25519().NewPrivateKey(make([]byte, 32))
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := "mlkem768x25519plus.native.600s." + base64.RawURLEncoding.EncodeToString(key.Bytes())
+			expected := "mlkem768x25519plus.native.0rtt." + base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				action := strings.TrimPrefix(r.URL.Path, "/api/install/7/")
 				events = append(events, action)
@@ -59,7 +65,17 @@ func TestSetup(t *testing.T) {
 				var payload map[string]string
 				json.NewDecoder(r.Body).Decode(&payload)
 				if action == "claim" {
-					json.NewEncoder(w).Encode(ticket{Node: 7, Session: session, IP: "127.0.0.1", Port: fmt.Sprint(port), Network: "tcp", Encrypt: true})
+					if payload["keyVersion"] != "1" {
+						t.Error("missing version")
+					}
+					secret := saved
+					if scenario == "missing" {
+						secret = ""
+					}
+					if scenario == "mismatch" {
+						secret = "mlkem768x25519plus.native.600s." + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("X", 32)))
+					}
+					json.NewEncoder(w).Encode(ticket{Public: expected, Decryption: secret, Node: 7, Session: session, IP: "127.0.0.1", Port: fmt.Sprint(port), Network: "tcp", Encrypt: true})
 					return
 				}
 				if action == "apply" {
@@ -95,7 +111,7 @@ func TestSetup(t *testing.T) {
 				os.Mkdir(s.dir, 0700)
 				os.WriteFile(cfg, []byte("original"), 0600)
 			}
-			err := s.install()
+			err = s.install()
 			if scenario != "success" {
 				if err == nil || events[len(events)-1] != "fail" {
 					t.Fatal(events, err)
@@ -124,6 +140,9 @@ func TestSetup(t *testing.T) {
 				t.Fatal("invalid configuration")
 			}
 			secret := c.NodesConfig[0].ControllerConfig.VLESSDecryption
+			if secret != saved || public != expected {
+				t.Fatal("installer changed the managed pair")
+			}
 			raw, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(secret, "mlkem768x25519plus.native.600s."))
 			if e != nil {
 				t.Fatal(e)

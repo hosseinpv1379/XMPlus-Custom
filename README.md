@@ -13,13 +13,17 @@ sha256sum -c SHA256SUMS && chmod 755 XMPlus-linux-amd64 && ./XMPlus-linux-amd64 
 
 Back up the current service executable and configuration before upgrading. Keep the existing node ID and credentials. Replace the service binary and restart it once. Test on a staging node first. Sample files under files/ contain placeholders.
 
-## Custom 3 installation
+## Custom 4 installation
 
 Use the matching panel update and copy the command from the new node dialog into a private root shell on Linux AMD64 with systemd. The command pins the release checksum and passes a single-use token to the installer on stdin. Treat that command as a secret until used or expired.
 
 Each new node gets its own XMPlus-ID.service, /usr/local/bin/XMPlus-ID executable and /etc/XMPlus/ID/config.yml (JSON syntax, valid YAML). It uses node-scoped API authentication and a separate routing credential. The panel must be reachable over HTTPS without redirects. Forward X-XM-* headers and disable caching for API calls.
 
-For automatic VLESS encryption, the installer creates a key pair on the VPS and sends the public setting to the panel. Keep a private backup of the config. File-based TLS needs /etc/XMPlus/certs/ID.crt and ID.key in advance. DNS challenges need manual configuration. HTTP and TLS challenges require a valid domain and reachable challenge port. The installer does not change firewall rules or replace existing services.
+For managed VLESS encryption, generate the pair in the matching panel or import it from an existing Custom 3 node before moving it. Import reads the existing configuration without restarting the service. Back up the encrypted panel records and their master key separately. Keep the node configuration private. Never log installation requests or responses.
+
+An encrypted install or reinstall requires the matching panel update. The installer verifies the supplied native X25519 authentication pair before registration and fails closed on missing or inconsistent keys. It never generates a replacement. Existing installations are unchanged until an administrator explicitly runs a command. Manual local configurations and the standalone vlessenc command remain supported.
+
+File-based TLS needs /etc/XMPlus/certs/ID.crt and ID.key in advance. DNS challenges need manual configuration. HTTP and TLS challenges require a valid domain and reachable challenge port. The installer does not change firewall rules or replace existing services.
 
 For a port conflict, fix the listen port and request a new command. If the command reports a lost final response, check systemctl status XMPlus-ID and journalctl -u XMPlus-ID before retrying. Do not start a second copy of an existing node.
 

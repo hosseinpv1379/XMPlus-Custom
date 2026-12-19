@@ -68,6 +68,7 @@ type setup struct {
 	ctl                                         func(...string) error
 }
 type ticket struct {
+	Public, Decryption                          string
 	Node                                        int
 	Session, IP, Port, Network, Email, CertMode string
 	Encrypt                                     bool
@@ -172,7 +173,7 @@ func exclusive(path string, mode os.FileMode, source io.Reader) error {
 }
 
 func (s *setup) install() (err error) {
-	t, err := s.post("claim", map[string]string{})
+	t, err := s.post("claim", map[string]string{"keyVersion": "1"})
 	if err != nil {
 		return err
 	}
@@ -236,14 +237,10 @@ func (s *setup) install() (err error) {
 			os.Remove(binary)
 		}
 	}()
-	secret, public := "none", "none"
-	if t.Encrypt {
-		k, e := ecdh.X25519().GenerateKey(rand.Reader)
-		if e != nil {
-			return e
-		}
-		secret = "mlkem768x25519plus.native.600s." + base64.RawURLEncoding.EncodeToString(k.Bytes())
-		public = "mlkem768x25519plus.native.0rtt." + base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())
+	secret, public, e := t.installKeys()
+	if e != nil {
+		reason = "key_mismatch"
+		return e
 	}
 	var keys [64]byte
 	if _, e = rand.Read(keys[:]); e != nil {
@@ -326,4 +323,29 @@ WantedBy=multi-user.target
 		fmt.Fprintln(os.Stderr, "Service active, but panel confirmation failed. Check service before retrying.")
 	}
 	return nil
+}
+
+// A managed install may only reuse a validated panel pair. In particular a
+// rebuilt VPS must never rotate a subscriber key just because its disk is empty.
+func (t ticket) installKeys() (string, string, error) {
+	invalid := errors.New("missing or inconsistent managed VLESS keys; import the original pair before reinstalling")
+	if !t.Encrypt {
+		if (t.Public != "" && t.Public != "none") || (t.Decryption != "" && t.Decryption != "none") {
+			return "", "", invalid
+		}
+		return "none", "none", nil
+	}
+	const prefix = "mlkem768x25519plus.native.600s."
+	if !strings.HasPrefix(t.Decryption, prefix) || len(t.Decryption) != len(prefix)+43 {
+		return "", "", invalid
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(t.Decryption[len(prefix):])
+	if err != nil {
+		return "", "", invalid
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil || t.Public != "mlkem768x25519plus.native.0rtt."+base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()) {
+		return "", "", invalid
+	}
+	return t.Decryption, t.Public, nil
 }
