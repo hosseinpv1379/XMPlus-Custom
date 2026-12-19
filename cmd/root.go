@@ -109,6 +109,8 @@ func run() error {
 		return err
 	}
 
+	startFleet(managerConfig)
+
 	// Explicitly triggering GC to remove garbage from config loading.
 	runtime.GC()
 	// Running backend

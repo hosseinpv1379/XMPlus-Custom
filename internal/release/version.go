@@ -1,3 +1,3 @@
 package release
 
-const Tag = "v1.4.0-custom.7"
+const Tag = "v1.4.0-custom.8"
