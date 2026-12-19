@@ -2,12 +2,13 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/XMPlusDev/XMPlus/internal/release"
 
 	"github.com/spf13/cobra"
 )
 
 var (
-	version  = "v1.4.0-custom.5+xray26.11.9"
+	version  = release.Tag + "+xray26.11.9"
 	codename = "XMPlus "
 )
 

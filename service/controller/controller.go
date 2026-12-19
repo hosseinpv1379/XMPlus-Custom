@@ -194,6 +194,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		return nil
 	}
 
+	c.pollUpgrade()
 	if c.syncKey(c.keyPath()) {
 		return nil
 	}
