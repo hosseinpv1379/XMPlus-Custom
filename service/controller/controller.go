@@ -76,6 +76,7 @@ func (c *Controller) Start() error {
 		return err
 	}
 	c.nodeInfo = newNodeInfo
+	c.recoverKey()
 	c.Tag = c.buildNodeTag()
 
 	// Update Subscription
@@ -122,6 +123,7 @@ func (c *Controller) Start() error {
 		return err
 	}
 
+	c.syncKey(c.keyPath())
 	// Add Limiter
 	if err := c.AddInboundLimiter(c.Tag, newNodeInfo.SpeedLimit, subscriptionInfo, c.config.IPLimit); err != nil {
 		log.Print(err)
@@ -192,6 +194,9 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		return nil
 	}
 
+	if c.syncKey(c.keyPath()) {
+		return nil
+	}
 	// First fetch Node Info
 	var nodeInfoChanged = true
 	newNodeInfo, err := c.apiClient.GetNodeInfo()

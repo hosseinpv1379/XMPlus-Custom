@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	version  = "v1.3.0-custom.4+xray26.11.9"
+	version  = "v1.4.0-custom.5+xray26.11.9"
 	codename = "XMPlus "
 )
 

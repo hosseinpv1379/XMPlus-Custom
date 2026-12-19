@@ -13,7 +13,7 @@ sha256sum -c SHA256SUMS && chmod 755 XMPlus-linux-amd64 && ./XMPlus-linux-amd64 
 
 Back up the current service executable and configuration before upgrading. Keep the existing node ID and credentials. Replace the service binary and restart it once. Test on a staging node first. Sample files under files/ contain placeholders.
 
-## Custom 4 installation
+## Custom 5 installation
 
 Use the matching panel update and copy the command from the new node dialog into a private root shell on Linux AMD64 with systemd. The command pins the release checksum and passes a single-use token to the installer on stdin. Treat that command as a secret until used or expired.
 
@@ -44,3 +44,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflag
 ```
 
 See [LICENSE](LICENSE) and [LICENSE-Xray](LICENSE-Xray). This repository contains the node backend only.
+
+### Panel-managed VLESS changes
+
+Custom 5 checks the matching panel at startup and on the regular node refresh (approximately 60 seconds). This requires the installer-managed single-node JSON configuration, systemd working directory and scoped HTTPS credential. An explicit import can enroll an existing key without restarting the listener. When changing encryption, the node validates the pair, rebuilds its VLESS inbound, restores its users, saves the private setting with mode 0600 and acknowledges the job. Keep request and response body logging disabled for /api/vless and /api/install. Refresh client subscriptions after the panel confirms a change. Changing the key can interrupt connections using the previous key.
