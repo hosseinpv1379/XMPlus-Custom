@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,7 +48,12 @@ func New(apiConfig *api.Config) *APIClient {
 	})
 	client.SetBaseURL(apiConfig.APIHost)
 
-	client.SetQueryParam("key", apiConfig.Key)
+	if strings.HasPrefix(apiConfig.Key, "xm3_") && len(apiConfig.Key) == 68 {
+		client.SetHeader("X-XM-Node-Key", apiConfig.Key)
+		client.SetRedirectPolicy(resty.NoRedirectPolicy())
+	} else {
+		client.SetQueryParam("key", apiConfig.Key)
+	}
 
 	localRuleList := readLocalRuleList(apiConfig.RuleListPath)
 

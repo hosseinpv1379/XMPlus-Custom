@@ -105,6 +105,9 @@ func run() error {
 
 	m.Start()
 	defer m.Close()
+	if err := notifyReady(); err != nil {
+		return err
+	}
 
 	// Explicitly triggering GC to remove garbage from config loading.
 	runtime.GC()

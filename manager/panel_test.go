@@ -18,6 +18,10 @@ import (
 
 // Exercise the actual YAML -> Manager -> API -> dynamically registered user path.
 func TestPanelStartup(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { panelStartup(t, "dummy") })
+	t.Run("scoped", func(t *testing.T) { panelStartup(t, "xm3_"+strings.Repeat("a", 64)) })
+}
+func panelStartup(t *testing.T, key string) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +36,7 @@ func TestPanelStartup(t *testing.T) {
 	acked := make(chan string, 1)
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Query().Get("key") != "dummy" {
+		if key == "dummy" && r.URL.Query().Get("key") != key || key != "dummy" && (r.Header.Get("X-XM-Node-Key") != key || r.URL.Query().Has("key")) {
 			http.Error(w, "bad key", 403)
 			return
 		}
@@ -68,13 +72,13 @@ func TestPanelStartup(t *testing.T) {
 Nodes:
   - ApiConfig:
       ApiHost: %s
-      ApiKey: dummy
+      ApiKey: %s
       NodeID: 7
     ControllerConfig:
       VLESSDecryption: mlkem768x25519plus.native.600s.%s
       EnableFallback: false
       RoutingToken: isolated-secret
-`, panel.URL, enc(k.Bytes()))))
+`, panel.URL, key, enc(k.Bytes()))))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -95,10 +95,16 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		return fmt.Errorf("HTTPS required")
 	}
 	base.Path += fmt.Sprintf("/api/routing/%d", c.clientInfo.NodeID)
-	base.RawQuery = url.Values{"key": {c.clientInfo.Key}}.Encode()
+	scoped := strings.HasPrefix(c.clientInfo.Key, "xm3_") && len(c.clientInfo.Key) == 68
+	if !scoped {
+		base.RawQuery = url.Values{"key": {c.clientInfo.Key}}.Encode()
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", base.String(), nil)
 	if err != nil {
 		return fmt.Errorf("invalid panel URL")
+	}
+	if scoped {
+		req.Header.Set("X-XM-Node-Key", c.clientInfo.Key)
 	}
 	req.Header.Set("X-XM-Token", c.config.RoutingToken)
 	req.Header.Set("X-XM-Active", strconv.FormatInt(p.active, 10))
