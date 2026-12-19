@@ -69,7 +69,7 @@ func startFleet(config *manager.Config) {
 	}
 	origin := strings.TrimSuffix(a.APIHost, "/")
 	s, e := newSetup(origin, id, a.Key[4:])
-	if e != nil || s.executable != "/usr/local/bin/XMPlus-"+id {
+	if e != nil || (s.executable != "/usr/local/bin/XMPlus-"+id && !(os.Getenv("XMPLUS_SHARED") == "1" && s.executable == "/usr/local/bin/XMPlus")) {
 		return
 	}
 	go func() {
@@ -154,15 +154,22 @@ func (s *setup) detach() error {
 	if e != nil || !d.IsDir() || d.Mode().Perm()&0077 != 0 {
 		return bad
 	}
-	for _, path := range []string{unit, binary, cfg} {
+	shared := os.Getenv("XMPLUS_SHARED") == "1"
+	paths := []string{unit, binary, cfg}
+	if shared {
+		paths = []string{cfg, filepath.Join(s.dir, ".shared")}
+	}
+	for _, path := range paths {
 		st, e := os.Lstat(path)
 		if e != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 {
 			return bad
 		}
 	}
-	content, e := os.ReadFile(unit)
-	if e != nil || !strings.Contains(string(content), "\nWorkingDirectory="+s.dir+"\nExecStart="+binary+" --config "+cfg+"\n") {
-		return bad
+	if !shared {
+		content, e := os.ReadFile(unit)
+		if e != nil || !strings.Contains(string(content), "\nWorkingDirectory="+s.dir+"\nExecStart="+binary+" --config "+cfg+"\n") {
+			return bad
+		}
 	}
 	var doc struct {
 		Nodes []struct {
@@ -185,6 +192,20 @@ func (s *setup) detach() error {
 		return e
 	}
 	suffix := ".removed-" + hex.EncodeToString(random[:])
+	if shared {
+		if e = worker("stop", s.id); e != nil {
+			return e
+		}
+		if e = os.Rename(s.dir, s.dir+suffix); e != nil {
+			worker("start", s.id)
+			return e
+		}
+		if _, e = s.post("remove", map[string]string{"api": a.ApiKey}); e != nil {
+			os.Rename(s.dir+suffix, s.dir)
+			worker("start", s.id)
+		}
+		return e
+	}
 	service := name + ".service"
 	if e = s.ctl("disable", "--now", service); e != nil {
 		s.ctl("enable", "--now", service)

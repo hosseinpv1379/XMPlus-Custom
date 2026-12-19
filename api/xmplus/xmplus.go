@@ -49,7 +49,14 @@ func New(apiConfig *api.Config) *APIClient {
 	client.SetBaseURL(apiConfig.APIHost)
 
 	if strings.HasPrefix(apiConfig.Key, "xm3_") && len(apiConfig.Key) == 68 {
-		client.SetHeader("X-XM-Node-Key", apiConfig.Key)
+		if os.Getenv("XMPLUS_SHARED") == "1" {
+			if apiConfig.APIHost != os.Getenv("XMPLUS_ORIGIN") || os.Getenv("XMPLUS_PANEL_KEY") == "" {
+				log.Panic("Invalid shared panel configuration")
+			}
+			client.SetHeader("X-XM-Panel-Key", os.Getenv("XMPLUS_PANEL_KEY"))
+		} else {
+			client.SetHeader("X-XM-Node-Key", apiConfig.Key)
+		}
 		client.SetRedirectPolicy(resty.NoRedirectPolicy())
 	} else {
 		client.SetQueryParam("key", apiConfig.Key)

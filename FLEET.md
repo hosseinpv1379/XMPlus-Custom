@@ -1,9 +1,9 @@
-# Managed VPS groups (Custom 8)
+# Shared VPS service (Custom 10)
 
-Upgrade the panel first. On each Linux AMD64 VPS with systemd, install the first node using the panel command or upgrade an existing panel-managed node. The node contacts its own HTTPS panel every 15 seconds. No inbound management port is needed.
+Use the panel-generated command on a Linux AMD64 VPS with systemd, curl, sha256sum and /usr/bin/python3 (3.7+). Enable the panel Server API first. The command checks the tagged GitHub script, which verifies the backend against the same release's SHA256SUMS. Enter the panel API key privately at the first prompt. Each host is bound to one HTTPS panel.
 
-A private host key in /etc/XMPlus/.host-key identifies this installation per panel origin. Keep it private. Do not copy it or node credentials into a machine image. Legacy hand-written multi-node YAML files are outside this feature.
+XMPlus.service runs /etc/XMPlus/host.py. Each managed node runs the same /usr/local/bin/XMPlus in its own working directory. Node restarts are independent. Shared binary upgrades restart all workers. Check journalctl -u XMPlus. Allow listener ports in the firewall separately.
 
-All managed sibling nodes have independent systemd services, API credentials, routing policies and VLESS keys. An authenticated panel can ask a running service to install another numeric node using its own executable, or detach a different verified sibling. It cannot provide a program, arbitrary path or shell command. Local port probes run before installation. Allow new ports through the firewall separately. Updates and restarts can interrupt connections.
+The panel key in /etc/XMPlus/.panel.json grants panel-wide Server API access. Keep it private. After rotating the key, update the key field as root and restart XMPlus.service. Per-node credentials remain in /etc/XMPlus/<id>/config.yml for fleet operations, routing and key synchronization. Do not copy these files, .host-key or private backups into machine images.
 
-Keep one running node to manage the VPS. Detach a sibling before deleting its panel record. Detached configurations are retained under /etc/XMPlus with a .removed- suffix. Treat backups as private. If the panel connection is interrupted during a change, verify the last reported state before retrying.
+For legacy panel installations, choose Shared service setup for each node on the same host. Confirm the node ID. The installer backs up the old unit and binary under /root. Finish migrating all siblings before adding remote nodes. Hand-written YAML and unrelated units are left alone. Remove a node before deleting its panel record. Removing the last worker leaves the shared service installed.

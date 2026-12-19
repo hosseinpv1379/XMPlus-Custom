@@ -27,7 +27,7 @@ import (
 )
 
 func init() {
-	rootCmd.AddCommand(&cobra.Command{Use: "install PANEL_URL NODE_ID", Short: "Install a new isolated systemd node using a single-use token on stdin", Args: cobra.ExactArgs(2), SilenceUsage: true, RunE: func(cmd *cobra.Command, args []string) error {
+	rootCmd.AddCommand(&cobra.Command{Use: "install PANEL_URL NODE_ID", Short: "Install a managed node using a single-use token on stdin", Args: cobra.ExactArgs(2), SilenceUsage: true, RunE: func(cmd *cobra.Command, args []string) error {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return errors.New("run the installer as root on Linux with systemd")
 		}
@@ -48,6 +48,9 @@ func init() {
 
 // Only a successfully started manager can signal readiness to the installer.
 func notifyReady() error {
+	if os.Getenv("XMPLUS_SHARED") == "1" {
+		return os.WriteFile(".ready", []byte("ready"), 0600)
+	}
 	path := os.Getenv("NOTIFY_SOCKET")
 	if path == "" {
 		return nil
@@ -191,6 +194,7 @@ func (s *setup) install() (err error) {
 			}
 		}
 	}()
+	shared := os.Getenv("XMPLUS_SHARED") == "1"
 	if _, e := os.Lstat(unit); !os.IsNotExist(e) || s.ctl("cat", service) == nil {
 		reason = "already_exists"
 		return errors.New("service already exists, no changes made")
@@ -220,23 +224,26 @@ func (s *setup) install() (err error) {
 			}
 		}
 	}()
-	src, e := os.Open(s.executable)
-	if e != nil {
-		return e
-	}
-	defer src.Close()
 	binary := filepath.Join(s.binDir, fmt.Sprintf("XMPlus-%d", s.id))
-	if e = os.MkdirAll(s.binDir, 0755); e != nil {
-		return e
-	}
-	if e = exclusive(binary, 0755, src); e != nil {
-		return e
-	}
-	defer func() {
-		if err != nil {
-			os.Remove(binary)
+	if !shared {
+		src, e := os.Open(s.executable)
+		if e != nil {
+			return e
 		}
-	}()
+		defer src.Close()
+
+		if e = os.MkdirAll(s.binDir, 0755); e != nil {
+			return e
+		}
+		if e = exclusive(binary, 0755, src); e != nil {
+			return e
+		}
+		defer func() {
+			if err != nil {
+				os.Remove(binary)
+			}
+		}()
+	}
 	secret, public, e := t.installKeys()
 	if e != nil {
 		reason = "key_mismatch"
@@ -270,7 +277,8 @@ func (s *setup) install() (err error) {
 	if e = exclusive(cfg, 0600, bytes.NewReader(content)); e != nil {
 		return e
 	}
-	unitText := fmt.Sprintf(`[Unit]
+	if !shared {
+		unitText := fmt.Sprintf(`[Unit]
 Description=XMPlus node %d
 After=network-online.target
 Wants=network-online.target
@@ -290,33 +298,43 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 `, s.id, s.dir, binary, cfg)
-	if e = exclusive(unit, 0644, strings.NewReader(unitText)); e != nil {
-		return e
-	}
-	attempted := false
-	defer func() {
-		if err != nil {
-			if attempted {
-				s.ctl("disable", "--now", service)
-			}
-			os.Remove(unit)
-			s.ctl("daemon-reload")
+		if e = exclusive(unit, 0644, strings.NewReader(unitText)); e != nil {
+			return e
 		}
-	}()
-	if e = s.ctl("daemon-reload"); e != nil {
-		return e
+
+		defer func() {
+			if err != nil {
+				if reason == "start_failed" {
+					s.ctl("disable", "--now", service)
+				}
+				os.Remove(unit)
+				s.ctl("daemon-reload")
+			}
+		}()
+		if e = s.ctl("daemon-reload"); e != nil {
+			return e
+		}
 	}
 	reason = "activation_failed"
 	if _, e = s.post("apply", map[string]string{"api": apiKey, "routing": route, "public": public}); e != nil {
 		return e
 	}
-	attempted = true
 	reason = "start_failed"
-	if e = s.ctl("enable", "--now", service); e != nil {
-		return fmt.Errorf("start failed, see journalctl -u %s: %w", service, e)
-	}
-	if e = s.ctl("is-active", "--quiet", service); e != nil {
-		return errors.New("service not active")
+	if shared {
+		if e = worker("start", s.id); e != nil {
+			worker("stop", s.id)
+			return errors.New("shared worker failed to start")
+		}
+		service = "XMPlus.service"
+	} else {
+
+		reason = "start_failed"
+		if e = s.ctl("enable", "--now", service); e != nil {
+			return fmt.Errorf("start failed, see journalctl -u %s: %w", service, e)
+		}
+		if e = s.ctl("is-active", "--quiet", service); e != nil {
+			return errors.New("service not active")
+		}
 	}
 	fmt.Printf("%s ready\n", service)
 	if _, e = s.post("done", map[string]string{}); e != nil {
@@ -348,4 +366,8 @@ func (t ticket) installKeys() (string, string, error) {
 		return "", "", invalid
 	}
 	return t.Decryption, t.Public, nil
+}
+
+func worker(action string, id int) error {
+	return exec.Command("/usr/bin/python3", "-I", "/etc/XMPlus/host.py", "worker", action, fmt.Sprint(id)).Run()
 }

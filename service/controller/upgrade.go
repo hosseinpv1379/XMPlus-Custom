@@ -136,6 +136,10 @@ func upgrade(id int, wd, bin string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	unit := fmt.Sprintf("XMPlus-%d", id)
+	if bin == "/usr/local/bin/XMPlus" {
+		unit = "XMPlus"
+		wd = "/etc/XMPlus"
+	}
 	if exec.CommandContext(ctx, "systemd-run", "--unit="+unit+"-upgrade", "--collect", "/bin/sh", "-c", activate, "upgrade", wd, bin, dir, unit+".service").Run() != nil {
 		os.RemoveAll(dir)
 		return "failed"
@@ -171,7 +175,7 @@ func (c *Controller) pollUpgrade() {
 	}
 	wd, _ := os.Getwd()
 	bin, _ := os.Executable()
-	if wd != fmt.Sprintf("/etc/XMPlus/%d", i.NodeID) || bin != fmt.Sprintf("/usr/local/bin/XMPlus-%d", i.NodeID) {
+	if wd != fmt.Sprintf("/etc/XMPlus/%d", i.NodeID) || (bin != fmt.Sprintf("/usr/local/bin/XMPlus-%d", i.NodeID) && !(bin == "/usr/local/bin/XMPlus" && os.Getenv("XMPLUS_SHARED") == "1")) {
 		return
 	}
 	plan := c.upgradeReport("poll", "")
@@ -180,6 +184,9 @@ func (c *Controller) pollUpgrade() {
 		return
 	}
 	if plan.Action == "restart" {
+		if os.Getenv("XMPLUS_SHARED") == "1" {
+			os.Exit(0)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if exec.CommandContext(ctx, "systemctl", "--no-block", "restart", fmt.Sprintf("XMPlus-%d.service", i.NodeID)).Run() != nil {

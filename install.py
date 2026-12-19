@@ -1,0 +1,508 @@
+"""Manage XMPlus nodes under a single systemd service."""
+import fcntl
+import getpass
+import time
+import hashlib
+import shutil
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+class PanelError(RuntimeError):
+    pass
+
+
+def call(base, node, token, action, **data):
+    if not re.fullmatch(r'[0-9a-f]{64}', token):
+        raise PanelError(f'{action}: invalid token format')
+    url = f'{base}/api/install/{node}/{action}'
+    # Keep both the one-time token and node credential out of process arguments.
+    headers = ['Content-Type: application/json', 'Accept: application/json',
+               'Cache-Control: no-store', 'X-XM-Install: ' + token]
+    key = data.pop('api', None)
+    if key is not None:
+        if not re.fullmatch(r'xm3_[a-f0-9]{64}', key):
+            raise PanelError(f'{action}: expected local Custom 3 node credentials')
+        headers.append('X-XM-Node-Key: ' + key)
+    options = ['header = ' + json.dumps(h) for h in headers]
+    options.append('data = ' + json.dumps(json.dumps(data, separators=(',', ':'))))
+    proc = subprocess.run(['curl', '-q', '--silent', '--proto', '=https',
+                           '--max-time', '25', '--connect-timeout', '10',
+                           '--max-filesize', '65536', '--config', '-',
+                           '--write-out', '\n%{http_code}', '--url', url],
+                          input=('\n'.join(options)+'\n').encode(), stdout=subprocess.PIPE)
+    body, _, code = proc.stdout.rpartition(b'\n')
+    if proc.returncode:
+        raise PanelError(f'{action}: curl error {proc.returncode}')
+    try:
+        reply = json.loads(body)
+    except (ValueError, UnicodeError):
+        reply = None
+    if not isinstance(reply, dict):
+        raise PanelError(f'{action}: HTTP {code.decode()} (unexpected response, check proxy and panel routes)')
+    if code != b'200' or reply.get('node') != node:
+        error = reply.get('error')
+        if error not in ('upgrade','import_first','sodium','master','key_mismatch','disabled','denied','expired','node_key','changed','key','state',
+                         'storage','json','size','public','node','invalid_ticket'):
+            error = 'unexpected_response'
+        raise PanelError(f'{action}: HTTP {code.decode()} ({error})')
+    return reply
+
+
+def write(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(content)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, path)
+
+
+def check_ports(ticket):
+    ip = ticket['ip']
+    start, end = [int(x) for x in (ticket['port'].split('-')[0], ticket['port'].split('-')[-1])]
+    if not 1 <= start <= end <= 65535:
+        raise ValueError('invalid_port')
+    for port in range(start, end+1):
+        for proto in ticket['network'].split(','):
+            family = socket.AF_INET6 if ':' in ip else socket.AF_INET
+            with socket.socket(family, {'tcp': socket.SOCK_STREAM, 'udp': socket.SOCK_DGRAM}[proto]) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(proto == 'tcp'))
+                try:
+                    sock.bind((ip, port))
+                    if proto == 'tcp':
+                        sock.listen(1)
+                except OSError as e:
+                    code = 'port_busy' if e.errno == 98 else 'bind_failed'
+                    raise ValueError(f'{code}:{proto}:{port}') from e
+
+
+def run(base, node, token, root=Path('/')):
+    if urlsplit(base).scheme != 'https' or node < 1:
+        raise ValueError('Invalid panel or node')
+    service = f'XMPlus-{node}.service'
+    binary = root / 'usr/local/bin' / f'XMPlus-{node}'
+    cfg = root / 'etc/XMPlus' / str(node) / 'config.yml'
+    shared = (cfg.parent/'.shared').is_file()
+    if shared:
+        service = UNIT.name
+    if cfg.is_symlink() or not (root / 'etc/systemd/system' / service).is_file():
+        raise ValueError('Expected a Custom 3 installation on this VPS')
+    lock = (cfg.parent / '.apply.lock').open('a')
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    original = cfg.read_bytes()
+    config = json.loads(original)
+    entry, = config['Nodes']
+    api = entry['ApiConfig']
+    if api['ApiHost'] != base or api['NodeID'] != node:
+        raise ValueError('Panel or node does not match local config')
+    controller = entry['ControllerConfig']
+    ticket = call(base, node, token, 'claim', api=api['ApiKey'], keyVersion='1')
+    session = ticket['session']
+    stopped = changed = False
+    reason = 'setup_failed'
+    def ctl(action):
+        if shared:
+            return worker(action,node)
+        subprocess.run(['systemctl', action, service], check=True, timeout=200)
+    try:
+        reason = 'key_mismatch'
+        local = controller.get('VLESSDecryption', 'none') or 'none'
+        secret = ticket.get('decryption', 'none')
+        public = ticket.get('public') or 'none'
+        current = ticket.get('currentHash', '')
+        if current:
+            if hashlib.sha256(local.encode()).hexdigest() != current:
+                raise PanelError('Local and stored keys differ. No changes made')
+        elif local != 'none':
+            raise PanelError('Existing local key is not registered. Import it first')
+        if ticket['encrypt']:
+            if not (re.fullmatch(r'mlkem768x25519plus\.native\.600s\.[a-zA-Z0-9_-]{43}', secret)
+                    and re.fullmatch(r'mlkem768x25519plus\.native\.0rtt\.[a-zA-Z0-9_-]{43}', public)):
+                raise PanelError('Missing managed pair. No changes made')
+        elif secret != 'none' or public != 'none':
+            raise PanelError('Inconsistent encryption settings')
+        if secret != local:
+            action = ticket.get('keyAction')
+            if action != ('enable' if local == 'none' else 'disable' if secret == 'none' else 'rotate'):
+                raise PanelError('Explicit key action required')
+            if action in ('rotate', 'disable'):
+                confirm(node, 'Changing encryption invalidates current client profiles.')
+        if ticket['certMode'] == 'dns' and not controller.get('CertConfig', {}).get('CertEnv'):
+            reason = 'dns_credentials'
+            raise ValueError(reason)
+        if ticket['certMode'] == 'file':
+            for key in ('CertFile', 'KeyFile'):
+                if not Path(controller['CertConfig'][key]).is_file():
+                    reason = 'cert_missing'
+                    raise ValueError(reason)
+        changed = secret != controller.get('VLESSDecryption','none')
+        if changed:
+            write(cfg.with_suffix('.yml.previous'), original)
+        reason = 'activation_failed'
+        call(base, node, session, 'apply', api=api['ApiKey'], public=public)
+        ctl('stop')
+        stopped = True
+        try:
+            check_ports(ticket)
+        except ValueError as exc:
+            if re.fullmatch(r'(port_busy|bind_failed):(tcp|udp):\d+', str(exc)):
+                reason = str(exc)
+            raise
+        if changed:
+            controller['VLESSDecryption'] = secret
+            write(cfg, json.dumps(config, indent=2).encode())
+        reason = 'start_failed'
+        ctl('start')
+        ctl('is-active')
+        ctl('enable')
+    except BaseException:
+        try:
+            call(base, node, session, 'fail', reason=reason)
+        except Exception as rollback:
+            print('Panel rollback failed:', safe_message(rollback), file=sys.stderr)
+        if stopped:
+            try:
+                if changed:
+                    write(cfg, original)
+                ctl('restart')
+            except Exception:
+                print('Service recovery failed. Check journalctl -u ' + service, file=sys.stderr)
+        raise
+    try:
+        call(base, node, session, 'done')
+    except Exception as exc:
+        sys.exit('Service active, final panel confirmation failed: ' + safe_message(exc))
+    print(service, 'updated')
+
+
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.10/XMPlus-linux-amd64'
+
+
+def confirm(node, message):
+    print(message, 'Type node ID', node, 'to confirm:', file=sys.stderr, flush=True)
+    with open('/dev/tty') as tty:
+        if tty.readline().strip() != str(node):
+            raise PanelError('Cancelled')
+
+
+def download(temp):
+    path = Path(temp)/'XMPlus'
+    subprocess.run(['curl', '-qfsSL', '--proto', '=https', '--proto-redir', '=https',
+                    '--retry', '2', RELEASE, '-o', str(path)], check=True)
+    digest = hashlib.sha256()
+    with path.open('rb') as binary:
+        for chunk in iter(lambda: binary.read(1048576), b''):
+            digest.update(chunk)
+    checksums = subprocess.check_output(['curl','-qfsSL','--proto','=https','--proto-redir','=https',
+        '--retry','2',RELEASE.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
+    if checksums.strip() != digest.hexdigest()+'  XMPlus-linux-amd64':
+        raise PanelError('Invalid backend checksum')
+    path.chmod(0o700)
+    return path
+
+
+
+HOME = Path('/etc/XMPlus')
+BIN = Path('/usr/local/bin/XMPlus')
+UNIT = Path('/etc/systemd/system/XMPlus.service')
+SCRIPT = HOME/'host.py'
+HOST = HOME/'.panel.json'
+SERVICE = """[Unit]
+Description=XMPlus managed nodes
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=notify
+TimeoutStartSec=180
+WorkingDirectory=/etc/XMPlus
+ExecStart=/usr/bin/python3 -I /etc/XMPlus/host.py serve
+Restart=always
+RestartSec=3
+UMask=0077
+LimitNOFILE=1048576
+NoNewPrivileges=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def clear(path):
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def worker(action, node):
+    folder = HOME/str(node)
+    enabled = folder/'.shared'
+    if action == 'restart':
+        worker('stop', node)
+        action = 'start'
+    if action == 'stop':
+        clear(enabled)
+    elif action == 'start':
+        enabled.touch()
+    elif action == 'enable':
+        return
+    elif action != 'is-active':
+        raise PanelError('Unknown worker operation')
+    for _ in range(900):
+        if action == 'stop':
+            if not (folder/'.running').exists():
+                return
+        elif (folder/'.ready').exists() and (folder/'.running').exists():
+            return
+        time.sleep(.2)
+    raise PanelError('Worker timeout. Check journalctl -u XMPlus')
+
+
+def serve():
+    panel = json.loads(HOST.read_bytes())
+    notify = os.environ.pop('NOTIFY_SOCKET', '')
+    children = {}
+    retry = {}
+    for folder in HOME.iterdir():
+        if folder.name.isdecimal() and folder.is_dir() and not folder.is_symlink():
+            clear(folder/'.running')
+            clear(folder/'.ready')
+    while True:
+        for folder, child in list(children.items()):
+            if child.poll() is None and (folder/'.shared').exists():
+                continue
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+            clear(folder/'.ready')
+            clear(folder/'.running')
+            del children[folder]
+            retry[folder] = time.monotonic()+3
+        for marker in HOME.glob('*/.shared'):
+            folder = marker.parent
+            if (not re.fullmatch('[1-9][0-9]*', folder.name) or folder.is_symlink()
+                    or folder in children or retry.get(folder, 0) > time.monotonic()):
+                continue
+            cfg = folder/'config.yml'
+            try:
+                entry, = json.loads(cfg.read_bytes())['Nodes']
+                api = entry['ApiConfig']
+                if api['ApiHost'] != panel['origin'] or str(api['NodeID']) != folder.name:
+                    raise ValueError()
+                (folder/'.running').touch()
+                if not marker.exists():
+                    clear(folder/'.running')
+                    continue
+                children[folder] = subprocess.Popen([str(BIN), '--config', str(cfg)], cwd=folder,
+                    env=dict(os.environ, XMPLUS_SHARED='1', XMPLUS_ORIGIN=panel['origin'], XMPLUS_PANEL_KEY=panel['key']))
+            except (OSError, ValueError, KeyError, TypeError):
+                clear(folder/'.running')
+                retry[folder] = time.monotonic()+15
+                print('Cannot start node', folder.name, file=sys.stderr)
+        if notify and (not any(m.parent.name.isdecimal() for m in HOME.glob('*/.shared')) or
+                       any((d/'.ready').exists() for d in children)):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                sock.connect(('\0'+notify[1:]) if notify.startswith('@') else notify)
+                sock.sendall(b'READY=1')
+            notify = ''
+        time.sleep(.3)
+
+
+def system(*args):
+    subprocess.run(['systemctl', *args], check=True, timeout=220)
+
+
+def prepare(base, node):
+    HOME.mkdir(mode=0o700, exist_ok=True)
+    BIN.parent.mkdir(parents=True, exist_ok=True)
+    if any(p.is_symlink() for p in (HOME, HOST, SCRIPT, BIN, UNIT)):
+        raise PanelError('Linked host installation')
+    if HOST.exists():
+        if json.loads(HOST.read_bytes())['origin'] != base or UNIT.read_text() != SERVICE:
+            raise PanelError('Shared installation belongs to another panel or service')
+    else:
+        if any(p.exists() for p in (BIN, UNIT, SCRIPT)) or subprocess.run(
+                ['systemctl','cat',UNIT.name], stdout=subprocess.DEVNULL).returncode == 0:
+            raise PanelError('Existing XMPlus installation. No files replaced')
+        key = getpass.getpass('Panel API key: ').strip()
+        if not re.fullmatch('[!-~]+', key):
+            raise PanelError('Invalid API key')
+        probe = subprocess.run(['curl','-qfsS','--proto','=https','--max-time','20','--header','@-',
+                                base+'/api/server/'+str(node)],input=('X-XM-Panel-Key: '+key+'\n').encode(),
+                               stdout=subprocess.PIPE)
+        if probe.returncode or not isinstance(json.loads(probe.stdout).get('server'),dict):
+            raise PanelError('Check the panel API key and enable the server API')
+        with tempfile.TemporaryDirectory(dir=BIN.parent) as temp:
+            path = download(temp)
+            created = []
+            try:
+                for target, content in [(SCRIPT, Path(__file__).read_bytes()), (UNIT, SERVICE.encode()),
+                                        (HOST, json.dumps(dict(origin=base,key=key)).encode())]:
+                    write(target, content)
+                    created.append(target)
+                os.replace(path, BIN)
+            except BaseException:
+                for target in created:
+                    clear(target)
+                raise
+    system('daemon-reload')
+    system('enable','--now',UNIT.name)
+
+
+def install(base, node, token, registered, root):
+    if registered:
+        confirm(node, 'Reinstalling replaces registration credentials and reuses managed VLESS keys.')
+    prepare(base, node)
+    if registered:
+        token = call(base, node, token, 'fresh')['replacement']
+    subprocess.run([str(BIN), 'install', base, str(node)], input=(token+'\n').encode(),
+                   env=dict(os.environ, XMPLUS_SHARED='1'), check=True)
+
+
+def migrate(base, node, directory, unit, binary):
+    confirm(node, 'Move this node to the shared XMPlus service?')
+    prepare(base, node)
+    backup = Path(tempfile.mkdtemp(prefix='xmplus-legacy-',dir='/root'))
+    try:
+        system('disable','--now',unit.name)
+        shutil.move(str(unit), str(backup/unit.name))
+        shutil.move(str(binary), str(backup/binary.name))
+        system('daemon-reload')
+        worker('start', node)
+    except BaseException:
+        worker('stop', node)
+        for path in (unit,binary):
+            if (backup/path.name).exists():
+                shutil.move(str(backup/path.name), str(path))
+        system('daemon-reload')
+        system('enable','--now',unit.name)
+        raise
+    print('Migrated node',node,'Legacy backup:',backup)
+
+
+def remove(base, node, api, unit, directory, binary, root):
+    confirm(node, f'Remove {unit.name} from this VPS? Panel record will be kept.')
+    def ctl(*args, check=True):
+        return subprocess.run(['systemctl', *args], check=check, timeout=200)
+    enabled = ctl('is-enabled', unit.name, check=False).returncode == 0
+    active = ctl('is-active', unit.name, check=False).returncode == 0
+    backup = Path(tempfile.mkdtemp(prefix=f'XMPlus-{node}-', dir=str(root/'root')))
+    moved = []
+    try:
+        ctl('disable', '--now', unit.name)
+        for path in (unit, directory, binary):
+            target = backup/path.name
+            shutil.move(str(path), str(target))
+            moved.append((target, path))
+        ctl('daemon-reload')
+        call(base, node, hashlib.sha256(api.encode()).hexdigest(), 'remove', api=api)
+    except BaseException:
+        print('Removal failed. Restoring from', backup, file=sys.stderr)
+        for target, path in reversed(moved):
+            shutil.move(str(target), str(path))
+        ctl('daemon-reload')
+        if enabled:
+            ctl('enable', unit.name)
+        if active:
+            ctl('start', unit.name)
+        raise
+    print(unit.name, 'removed. Private backup:', backup)
+
+
+def manage(base, node, mode, token, root=Path('/')):
+    if mode not in ('existing', 'auto', 'remove', 'import', 'upgrade') or node < 1 or urlsplit(base).scheme != 'https':
+        raise PanelError('Invalid command')
+    directory = root/'etc/XMPlus'/str(node)
+    unit = root/'etc/systemd/system'/f'XMPlus-{node}.service'
+    binary = root/'usr/local/bin'/f'XMPlus-{node}'
+    cfg = directory/'config.yml'
+    with (root/'root'/f'.xmplus-{node}.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        shared = (directory/'.shared').is_file()
+        if shared:
+            unit, binary = UNIT, BIN
+        if not any(os.path.lexists(p) for p in (directory, unit, binary)):
+            if mode in ('remove', 'import', 'upgrade'):
+                raise PanelError('Node is not installed on this VPS')
+            return install(base, node, token, mode == 'existing', root)
+        if (any(p.is_symlink() for p in (directory, unit, binary, cfg, directory/'.apply.lock'))
+                or not all(p.is_file() for p in (unit, binary, cfg))):
+            raise PanelError('Incomplete or linked installation. No files replaced')
+        lines = unit.read_text().splitlines()
+        expected = f'ExecStart=/usr/local/bin/XMPlus-{node} --config /etc/XMPlus/{node}/config.yml'
+        if shared:
+            expected = 'ExecStart=/usr/bin/python3 -I /etc/XMPlus/host.py serve'
+        if [line for line in lines if line.startswith('ExecStart=')] != [expected]:
+            raise PanelError('Unexpected systemd unit')
+        entry, = json.loads(cfg.read_bytes())['Nodes']
+        api = entry['ApiConfig']
+        if api['NodeID'] != node or api['ApiHost'] != base or not re.fullmatch(r'xm3_[a-f0-9]{64}', api['ApiKey']):
+            raise PanelError('Panel or node does not match local config')
+        if mode == 'upgrade':
+            with (directory/'.apply.lock').open('a') as local:
+                fcntl.flock(local, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if not shared:
+                    return migrate(base,node,directory,unit,binary)
+                print('Already using XMPlus.service. Use the panel update button.')
+                return
+        if mode == 'import':
+            secret = entry['ControllerConfig'].get('VLESSDecryption', '')
+            if not re.fullmatch(r'mlkem768x25519plus\.native\.600s\.[a-zA-Z0-9_-]{43}', secret):
+                raise PanelError('Expected an existing Custom 3 VLESS key. No changes made')
+            key = api['ApiKey']
+            call(base, node, hashlib.sha256(key.encode()).hexdigest(), 'import', api=key, decryption=secret)
+            print(unit.name, 'existing pair verified and imported. Service unchanged.')
+            return
+        if mode == 'remove':
+            with (directory/'.apply.lock').open('a') as local:
+                fcntl.flock(local, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if shared:
+                    confirm(node, 'Remove this node from the shared service?')
+                    key = api['ApiKey']
+                    backup = Path(tempfile.mkdtemp(prefix='xmplus-removed-',dir='/root'))/str(node)
+                    worker('stop',node)
+                    try:
+                        shutil.move(str(directory),str(backup))
+                        call(base,node,hashlib.sha256(key.encode()).hexdigest(),'remove',api=key)
+                    except BaseException:
+                        if backup.exists():
+                            shutil.move(str(backup),str(directory))
+                        worker('start',node)
+                        raise
+                    print('Node removed. Private backup:',backup)
+                    return
+                return remove(base, node, api['ApiKey'], unit, directory, binary, root)
+        if mode != 'existing':
+            raise PanelError('Existing local node is not registered. Check the panel before retrying')
+        return run(base, node, token, root)
+
+
+def safe_message(exc):
+    return str(exc) if isinstance(exc, PanelError) else type(exc).__name__
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        if sys.argv[1] == 'serve':
+            serve()
+        if sys.argv[1] == 'worker':
+            worker(sys.argv[2],int(sys.argv[3]))
+            sys.exit(0)
+        host_lock = Path('/root/.xmplus-host.lock').open('a')
+        fcntl.flock(host_lock,fcntl.LOCK_EX)
+        mode = sys.argv[3]
+        manage(sys.argv[1], int(sys.argv[2]), mode, '' if mode in ('remove','import','upgrade') else input().strip())
+    except Exception as exc:
+        sys.exit('Operation failed: ' + safe_message(exc) + '. Check panel status and journalctl for this node.')
