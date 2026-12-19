@@ -1,0 +1,232 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/XMPlusDev/XMPlus/app/xdispatcher"
+	"github.com/xtls/xray-core/app/router"
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/dns"
+	"github.com/xtls/xray-core/features/outbound"
+	"github.com/xtls/xray-core/infra/conf"
+)
+
+type panelPolicy struct {
+	Enabled   *bool `json:"enabled"`
+	Outbounds []struct {
+		Tag      string          `json:"tag"`
+		Protocol string          `json:"protocol"`
+		Settings json.RawMessage `json:"settings"`
+		Stream   json.RawMessage `json:"streamSettings"`
+	} `json:"outbounds"`
+	Routing struct {
+		Strategy string            `json:"domainStrategy"`
+		Rules    []json.RawMessage `json:"rules"`
+	} `json:"routing"`
+}
+
+var tagPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,48}$`)
+
+func allowedFields(raw json.RawMessage, fields string) bool {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return false
+	}
+	for k := range obj {
+		if !strings.Contains(" "+fields+" ", " "+k+" ") || strings.Contains(k, " ") {
+			return false
+		}
+	}
+	return true
+}
+
+var outboundFields = map[string]string{
+	"freedom":     "domainStrategy",
+	"blackhole":   "response",
+	"socks":       "address port user pass servers",
+	"http":        "address port user pass servers headers",
+	"vless":       "address port id flow encryption vnext",
+	"trojan":      "address port password servers",
+	"shadowsocks": "address port method password servers",
+	"vmess":       "address port id security vnext",
+	"wireguard":   "secretKey address peers mtu reserved noKernelTun domainStrategy",
+}
+
+// Limit the panel to network configuration. Never load local files, invoke
+// routing scripts, publish webhooks or let a node reference another tag.
+func safeObject(v any) bool {
+	switch item := v.(type) {
+	case map[string]any:
+		for k, val := range item {
+			switch strings.ToLower(k) {
+			case "certificates", "certificatefile", "keyfile", "echconfiglist", "echserverkeys", "sockopt", "dialerproxy", "proxysettings", "reverse", "script", "webhook", "finalmask", "xdrivesettings", "downloadsettings", "echsockopt":
+				return false
+			}
+			if !safeObject(val) {
+				return false
+			}
+		}
+	case []any:
+		for _, val := range item {
+			if !safeObject(val) {
+				return false
+			}
+		}
+	case string:
+		lower := strings.ToLower(item)
+		if strings.HasPrefix(lower, "ext:") || strings.HasPrefix(lower, "ext-ip:") || strings.HasPrefix(lower, "ext-domain:") {
+			return false
+		}
+	case nil:
+		return false
+	}
+	return true
+}
+
+// The upstream parsers also support the older servers/vnext arrays.
+// Require an explicit endpoint rather than silently accepting a zero port.
+func validEndpoints(protocol string, raw json.RawMessage) bool {
+	if protocol == "freedom" || protocol == "blackhole" {
+		return true
+	}
+	if protocol == "wireguard" {
+		var wg struct {
+			SecretKey string
+			Peers     []struct{ PublicKey, Endpoint string }
+		}
+		if json.Unmarshal(raw, &wg) != nil || wg.SecretKey == "" || len(wg.Peers) == 0 {
+			return false
+		}
+		for _, p := range wg.Peers {
+			if p.PublicKey == "" || p.Endpoint == "" {
+				return false
+			}
+		}
+		return true
+	}
+	type endpoint struct {
+		Address string
+		Port    uint16
+	}
+	var v struct {
+		endpoint
+		Servers, Vnext []endpoint
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	eps := append(v.Servers, v.Vnext...)
+	if len(eps) == 0 || v.Address != "" {
+		eps = append(eps, v.endpoint)
+	}
+	for _, ep := range eps {
+		if strings.TrimSpace(ep.Address) == "" || ep.Port == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Generation, err error) {
+	var doc panelPolicy
+	var tree any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if json.Unmarshal(raw, &tree) != nil || dec.Decode(&doc) != nil || doc.Enabled == nil || len(doc.Outbounds) > 64 || len(doc.Routing.Rules) > 256 {
+		return nil, fmt.Errorf("invalid-document")
+	}
+	if !*doc.Enabled {
+		return nil, nil
+	}
+	if !safeObject(tree) {
+		return nil, fmt.Errorf("invalid-document")
+	}
+	strategy := doc.Routing.Strategy
+	switch strategy {
+	case "AsIs", "IPIfNonMatch", "IPOnDemand":
+	default:
+		return nil, fmt.Errorf("invalid-strategy")
+	}
+	g := &xdispatcher.Generation{Handlers: make(map[string]outbound.Handler)}
+	defer func() {
+		if recover() != nil {
+			result = nil
+			err = fmt.Errorf("invalid-xray-config")
+		}
+		if result == nil {
+			g.Close()
+		}
+	}()
+	for i, o := range doc.Outbounds {
+		bad := fmt.Errorf("outbound-%d", i+1)
+		fields, ok := outboundFields[o.Protocol]
+		if !ok || !tagPattern.MatchString(o.Tag) || g.Handlers[o.Tag] != nil {
+			return nil, bad
+		}
+		if len(o.Settings) == 0 {
+			o.Settings = json.RawMessage("{}")
+		}
+		if !allowedFields(o.Settings, fields) || !validEndpoints(o.Protocol, o.Settings) {
+			return nil, bad
+		}
+		if o.Protocol == "wireguard" {
+			var wg map[string]any
+			if json.Unmarshal(o.Settings, &wg) != nil {
+				return nil, bad
+			}
+			wg["noKernelTun"] = true
+			o.Settings, _ = json.Marshal(wg)
+		}
+		cfg := conf.OutboundDetourConfig{Tag: fmt.Sprintf("panel-%d-%s", c.clientInfo.NodeID, o.Tag), Protocol: o.Protocol, Settings: &o.Settings}
+		if len(o.Stream) > 0 {
+			if !allowedFields(o.Stream, "network security tlsSettings realitySettings tcpSettings wsSettings xhttpSettings grpcSettings httpupgradeSettings") || json.Unmarshal(o.Stream, &cfg.StreamSetting) != nil {
+				return nil, bad
+			}
+		}
+		built, e := cfg.Build()
+		if e != nil {
+			return nil, bad
+		}
+		obj, e := core.CreateObject(c.server, built)
+		if e != nil {
+			return nil, bad
+		}
+		h, ok := obj.(outbound.Handler)
+		if !ok {
+			return nil, bad
+		}
+		g.Handlers[o.Tag] = h
+		if h.Start() != nil {
+			return nil, bad
+		}
+	}
+	rc := &conf.RouterConfig{DomainStrategy: &strategy}
+	for i, rule := range doc.Routing.Rules {
+		var meta struct {
+			OutboundTag string
+			Type        string
+		}
+		if !allowedFields(rule, "type outboundTag domain ip port network sourceIP sourcePort protocol") || json.Unmarshal(rule, &meta) != nil || g.Handlers[meta.OutboundTag] == nil || (meta.Type != "" && meta.Type != "field") {
+			return nil, fmt.Errorf("rule-%d", i+1)
+		}
+		rc.RuleList = append(rc.RuleList, rule)
+	}
+	built, e := rc.Build()
+	if e != nil {
+		return nil, fmt.Errorf("invalid-rule-or-geodata")
+	}
+	r := new(router.Router)
+	if e = r.Init(context.Background(), built, c.server.GetFeature(dns.ClientType()).(dns.Client), c.obm, c.dispatcher); e != nil {
+		return nil, fmt.Errorf("invalid-rule")
+	}
+	g.Router = r
+	if r.Start() != nil {
+		return nil, fmt.Errorf("router-start")
+	}
+	return g, nil
+}

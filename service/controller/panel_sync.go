@@ -1,0 +1,147 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Only the poller accesses the revision fields. Binding changes share the
+// mutex with publication; no network IO happens under this lock.
+type routingSync struct {
+	mu       sync.Mutex
+	tag      string
+	cancel   context.CancelFunc
+	done     chan struct{}
+	active   int64
+	rejected int64
+	reason   string
+}
+
+var routeHTTP = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func (c *Controller) startRouting() {
+	p := &c.panel
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	p.done = make(chan struct{})
+	p.tag = c.Tag
+	// Load the panel policy before registering the first subscription.
+	if err := c.syncRouting(ctx); err != nil {
+		log.Printf("node %d panel routing: %s", c.clientInfo.NodeID, err)
+		if p.rejected > 0 {
+			_ = c.syncRouting(ctx)
+		}
+	}
+	go func() {
+		defer close(p.done)
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		last := ""
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			err := c.syncRouting(ctx)
+			if err != nil && ctx.Err() == nil {
+				if err.Error() != last {
+					log.Printf("node %d panel routing: %s", c.clientInfo.NodeID, err)
+					last = err.Error()
+				}
+			} else {
+				last = ""
+			}
+		}
+	}()
+}
+
+func (c *Controller) moveRouting(tag string) {
+	p := &c.panel
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tag != "" {
+		c.dispatcher.Panel.Move(p.tag, tag)
+		p.tag = tag
+	}
+}
+func (c *Controller) stopRouting() {
+	p := &c.panel
+	if p.cancel == nil {
+		return
+	}
+	p.cancel()
+	<-p.done
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c.dispatcher.Panel.Replace(p.tag, nil)
+	p.tag = ""
+}
+
+func (c *Controller) syncRouting(ctx context.Context) error {
+	p := &c.panel
+	base, err := url.Parse(strings.TrimRight(c.clientInfo.APIHost, "/"))
+	if err != nil || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" ||
+		(base.Scheme != "https" && !(base.Scheme == "http" && (base.Hostname() == "127.0.0.1" || base.Hostname() == "::1"))) {
+		return fmt.Errorf("HTTPS required")
+	}
+	base.Path += fmt.Sprintf("/api/routing/%d", c.clientInfo.NodeID)
+	base.RawQuery = url.Values{"key": {c.clientInfo.Key}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, "GET", base.String(), nil)
+	if err != nil {
+		return fmt.Errorf("invalid panel URL")
+	}
+	req.Header.Set("X-XM-Token", c.config.RoutingToken)
+	req.Header.Set("X-XM-Active", strconv.FormatInt(p.active, 10))
+	req.Header.Set("X-XM-Rejected", strconv.FormatInt(p.rejected, 10))
+	req.Header.Set("X-XM-Reason", p.reason)
+	req.Header.Set("Cache-Control", "no-store")
+	res, err := routeHTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("panel unavailable")
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 204 {
+		return nil
+	}
+	if res.StatusCode != 200 {
+		return fmt.Errorf("panel HTTP %d", res.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, 1024*1024+1))
+	var reply struct {
+		Node     int
+		Revision int64
+		Policy   json.RawMessage
+	}
+	if err != nil || len(b) > 1024*1024 || json.Unmarshal(b, &reply) != nil || reply.Node != c.clientInfo.NodeID || reply.Revision < 1 {
+		return fmt.Errorf("invalid routing response")
+	}
+	if reply.Revision == p.active {
+		return nil
+	}
+	g, err := c.compileRoutes(reply.Policy)
+	if err != nil {
+		p.rejected = reply.Revision
+		p.reason = err.Error()
+		return err
+	}
+	p.mu.Lock()
+	c.dispatcher.Panel.Replace(p.tag, g)
+	p.mu.Unlock()
+	p.active = reply.Revision
+	if reply.Revision > p.rejected {
+		p.rejected = 0
+		p.reason = ""
+	}
+	log.Printf("node %d applied routing revision %d", reply.Node, reply.Revision)
+	return nil
+}

@@ -1,0 +1,7 @@
+/XMPlus
+/XMPlus-linux-*
+/config.yml
+.env*
+*.pem
+*.key
+.DS_Store
