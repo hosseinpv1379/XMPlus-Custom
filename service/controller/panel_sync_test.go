@@ -189,3 +189,44 @@ func TestPoolRules(t *testing.T) {
 		}
 	}
 }
+
+// Two shared-service workers may use identical tags and revision numbers.
+// Exercise the panel client and real Xray handlers without binding a socket.
+func TestSharedHostOutboundIsolation(t *testing.T) {
+	makeNode := func(id int) *Controller {
+		out, err := (&conf.OutboundDetourConfig{Tag: "fallback", Protocol: "freedom"}).Build()
+		check(t, err)
+		server := instance(t, nil, out)
+		ctl := &Controller{server: server, config: &Config{RoutingToken: fmt.Sprintf("route-%d", id)}, clientInfo: api.ClientInfo{APIHost: "https://panel.test", NodeID: id, Key: fmt.Sprintf("xm3_%064d", id)}, dispatcher: server.GetFeature(routing.DispatcherType()).(*xdispatcher.DefaultDispatcher), obm: server.GetFeature(outbound.ManagerType()).(outbound.Manager)}
+		ctl.panel.tag = "inbound"
+		t.Cleanup(func() { ctl.dispatcher.Panel.Replace("inbound", nil) })
+		return ctl
+	}
+	a, b := makeNode(17), makeNode(18)
+	saved := routeHTTP
+	defer func() { routeHTTP = saved }()
+	sync := func(c *Controller, replyID, rev int, proto, tag string) error {
+		routeHTTP = &http.Client{Transport: geoTransport(func(r *http.Request) (*http.Response, error) {
+			id := c.clientInfo.NodeID
+			if r.URL.Path != fmt.Sprintf("/api/routing/%d", id) || r.URL.RawQuery != "" || r.Header.Get("X-XM-Token") != fmt.Sprintf("route-%d", id) || r.Header.Get("X-XM-Node-Key") != fmt.Sprintf("xm3_%064d", id) {
+				t.Fatal("incorrect routing credentials")
+			}
+			body := fmt.Sprintf(`{"node":%d,"revision":%d,"policy":{"enabled":true,"outbounds":[{"tag":"exit","protocol":"%s","settings":{}}],"routing":{"domainStrategy":"AsIs","rules":[{"network":"tcp","outboundTag":"%s"}]}}}`, replyID, rev, proto, tag)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		return c.syncRouting(context.Background())
+	}
+	check(t, sync(a, 17, 1, "blackhole", "exit"))
+	check(t, sync(b, 18, 1, "freedom", "exit"))
+	first, second := a.panel.generation, b.panel.generation
+	if first.Handlers["exit"] == second.Handlers["exit"] || len(first.ProbeTags) != 0 || len(second.ProbeTags) != 1 {
+		t.Fatal("shared outbound state")
+	}
+	if sync(a, 18, 2, "freedom", "exit") == nil || sync(a, 17, 2, "freedom", "missing") == nil || a.panel.generation != first || b.panel.rejected != 0 {
+		t.Fatal("unexpected policy replacement")
+	}
+	check(t, sync(a, 17, 3, "freedom", "exit"))
+	if a.panel.active != 3 || b.panel.active != 1 || b.panel.generation != second || a.panel.generation == first {
+		t.Fatal("revision crossed node boundary")
+	}
+}

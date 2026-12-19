@@ -257,3 +257,17 @@ func (g *geoStatus) finish() bool {
 	}
 	return false
 }
+
+// InstallGeoDefaults runs in the standalone installer before a worker starts.
+func InstallGeoDefaults(dir string) error {
+	for _, key := range []string{"XRAY_LOCATION_ASSET", "xray.location.asset"} {
+		if err := os.Setenv(key, dir); err != nil {
+			return err
+		}
+	}
+	stage := geoDownload(context.Background(), geoClient, dir)
+	if status := stage.apply(dir, func() error { return nil }); status != "installed" {
+		return fmt.Errorf("geodata: %s", status)
+	}
+	return nil
+}

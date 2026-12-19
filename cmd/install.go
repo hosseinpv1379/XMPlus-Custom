@@ -83,6 +83,17 @@ func systemctl(args ...string) error {
 	return exec.CommandContext(ctx, "systemctl", args...).Run()
 }
 func newSetup(base, id, token string) (*setup, error) {
+	if !validToken(token) {
+		return nil, errors.New("invalid installation token")
+	}
+	s, err := panelSetup(base, id)
+	if err == nil {
+		s.token = token
+	}
+	return s, err
+}
+
+func panelSetup(base, id string) (*setup, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || u.ForceQuery {
 		return nil, errors.New("expected HTTPS panel origin")
@@ -91,14 +102,11 @@ func newSetup(base, id, token string) (*setup, error) {
 	if e != nil || n < 1 || strconv.FormatInt(n, 10) != id {
 		return nil, errors.New("invalid node ID")
 	}
-	if !validToken(token) {
-		return nil, errors.New("invalid installation token")
-	}
 	exe, e := os.Executable()
 	if e != nil {
 		return nil, e
 	}
-	return &setup{base: base, token: token, id: int(n), dir: "/etc/XMPlus/" + id, units: "/etc/systemd/system", binDir: "/usr/local/bin", executable: exe, ctl: systemctl, client: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &setup{base: base, id: int(n), dir: "/etc/XMPlus/" + id, units: "/etc/systemd/system", binDir: "/usr/local/bin", executable: exe, ctl: systemctl, client: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func validToken(v string) bool { _, err := hex.DecodeString(v); return len(v) == 64 && err == nil }
 
@@ -219,11 +227,27 @@ func (s *setup) install() (err error) {
 	// Only remove files created by this invocation. Never overwrite another installation.
 	defer func() {
 		if err != nil {
-			for _, n := range []string{"config.yml", ""} {
+			for _, n := range []string{"config.yml", "rulelist", "geoip.dat", "geosite.dat", ".geo-version", ""} {
 				os.Remove(filepath.Join(s.dir, n))
 			}
 		}
 	}()
+	rulePath := ""
+	if shared {
+		if e := seedGeo(s.dir); e != nil {
+			return e
+		}
+		if regular(nodeHome + "/rulelist") {
+			rulePath = filepath.Join(s.dir, "rulelist")
+			data, e := os.ReadFile(nodeHome + "/rulelist")
+			if e != nil {
+				return e
+			}
+			if e = exclusive(rulePath, 0600, bytes.NewReader(data)); e != nil {
+				return e
+			}
+		}
+	}
 	binary := filepath.Join(s.binDir, fmt.Sprintf("XMPlus-%d", s.id))
 	if !shared {
 		src, e := os.Open(s.executable)
@@ -266,7 +290,7 @@ func (s *setup) install() (err error) {
 	}
 	// JSON is a YAML subset. Never interpolate untrusted values into shell or unit directives.
 	config := map[string]any{"Log": map[string]string{"Level": "warning"}, "Nodes": []any{map[string]any{
-		"ApiConfig":        map[string]any{"ApiHost": s.base, "ApiKey": apiKey, "NodeID": s.id, "Timeout": 30},
+		"ApiConfig":        map[string]any{"ApiHost": s.base, "ApiKey": apiKey, "NodeID": s.id, "Timeout": 30, "RuleListPath": rulePath},
 		"ControllerConfig": map[string]any{"RoutingToken": route, "VLESSDecryption": secret, "EnableFallback": false, "CertConfig": cert, "IPLimit": map[string]bool{"Enable": false}},
 	}}}
 	content, e := json.MarshalIndent(config, "", "  ")

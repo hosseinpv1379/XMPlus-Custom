@@ -54,21 +54,6 @@ func TestMenuInventory(t *testing.T) {
 	}
 }
 
-func TestMenuTicket(t *testing.T) {
-	key := strings.Repeat("d", 64)
-	host := "https://panel.test:443"
-	text := `(set -eu; printf "%s\n" ` + key + ` | python3 -I "$f" ` + host + ` 12 auto)`
-	id, mode, token, err := readTicket(text, host)
-	if err != nil || id != "12" || mode != "auto" || token != key {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{text + "; echo x", strings.Replace(text, "auto", "remove", 1), strings.Replace(text, host, "https://other.test", 1), strings.Replace(text, "12 auto", "0 auto", 1), strings.Replace(text, key, "invalid", 1)} {
-		if _, _, _, err := readTicket(bad, host); err == nil {
-			t.Fatal("invalid command accepted")
-		}
-	}
-}
-
 func TestMenuLink(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "XMPlus")

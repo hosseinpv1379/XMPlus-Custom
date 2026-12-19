@@ -1,4 +1,4 @@
-"""Manage XMPlus nodes under a single systemd service."""
+"""Install XMPlus interactively or manage nodes under a single systemd service."""
 import fcntl
 import getpass
 import time
@@ -182,7 +182,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.11/XMPlus-linux-amd64'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/XMPlus-linux-amd64'
 
 
 def confirm(node, message):
@@ -202,7 +202,7 @@ def download(temp):
             digest.update(chunk)
     checksums = subprocess.check_output(['curl','-qfsSL','--proto','=https','--proto-redir','=https',
         '--retry','2',RELEASE.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
-    if checksums.strip() != digest.hexdigest()+'  XMPlus-linux-amd64':
+    if digest.hexdigest()+'  XMPlus-linux-amd64' not in checksums.splitlines():
         raise PanelError('Invalid backend checksum')
     path.chmod(0o700)
     return path
@@ -495,6 +495,23 @@ def safe_message(exc):
 if __name__ == '__main__':
     os.umask(0o077)
     try:
+        if len(sys.argv) == 1:
+            if os.geteuid() or os.uname().sysname != 'Linux' or os.uname().machine != 'x86_64' or not Path('/run/systemd/system').is_dir():
+                raise PanelError('Run as root on Linux AMD64 with systemd')
+            base = input('Panel URL (https://panel.example.com): ').strip().rstrip('/')
+            if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',base):
+                raise PanelError('Use the HTTPS panel origin without a path')
+            node = int(input('Node ID: ').strip())
+            if not 0 < node <= 2147483647:
+                raise PanelError('Invalid node ID')
+            with Path('/root/.xmplus-host.lock').open('a') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX)
+                prepare(base,node)
+            if subprocess.run([str(BIN),'add','--help'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+                raise PanelError('Update the existing shared backend to Custom 12 or later from the panel first')
+            subprocess.run([str(BIN),'add',str(node)],check=True)
+            print('Node ready. Use xmplus to manage this VPS.')
+            sys.exit(0)
         if sys.argv[1] == 'serve':
             serve()
         if sys.argv[1] == 'worker':

@@ -2,30 +2,51 @@
 
 Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/XMPlusDev/XMPlus/tree/4b7e8bb913a543d94a8dfdd3fec2d9d529cd0567) with [Xray-core v26.11.9](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9).
 
-## Linux AMD64
+## Install on Linux AMD64
 
-[Download the latest release](https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest). Download the executable and SHA256SUMS into the same empty directory. Authenticated GitHub CLI users can run the following commands.
+1. Install the matching Custom 12 panel update and enable the Server API. Use HTTPS and forward the X-XM-* headers.
+2. In **Servers**, save an unassigned server record and note its numeric ID. Use a distinct listening port for each node on the same address.
+3. On the VPS, open a root shell with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). Run the following block.
 
 ```sh
-gh release download --repo hosseinpv1379/XMPlus-Custom --pattern XMPlus-linux-amd64 --pattern SHA256SUMS
-sha256sum -c SHA256SUMS && chmod 755 XMPlus-linux-amd64 && ./XMPlus-linux-amd64 version
+(
+  set -eu
+  umask 077
+  installer=$(mktemp)
+  trap 'rm -f -- "$installer"' EXIT
+  curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/install.py -o "$installer"
+  printf '%s  %s\n' '87195ee48c1105010f873bcbcffe4989ce26c9bb1ba8557d22617432fee1b40f' "$installer" | sha256sum -c -
+  /usr/bin/python3 -I "$installer"
+)
 ```
 
-Back up the current service executable and configuration before upgrading. Keep the existing node ID and credentials. Replace the service binary and restart it once. Test on a staging node first. Sample files under files/ contain placeholders.
+Enter the panel URL, node ID and panel API key when prompted. Keep the key private. The installer stores it in /etc/XMPlus/.panel.json with root-only permissions. Each VPS uses one panel, one binary and one XMPlus.service. Open the listening port in the firewall separately. For file-based TLS, place the certificate and key in /etc/XMPlus/certs/ID.crt and ID.key first.
 
-## Custom 6 installation
+### Manage nodes
 
-Use the matching panel update and copy the command from the new node dialog into a private root shell on Linux AMD64 with systemd. The command pins the release checksum and passes a single-use token to the installer on stdin. Treat that command as a secret until used or expired.
+Run `xmplus` as root to list nodes, add or remove a node, restart individual workers and inspect logs. To connect another unassigned record, replace 42 with its ID.
 
-Each new node gets its own XMPlus-ID.service, /usr/local/bin/XMPlus-ID executable and /etc/XMPlus/ID/config.yml (JSON syntax, valid YAML). It uses node-scoped API authentication and a separate routing credential. The panel must be reachable over HTTPS without redirects. Forward X-XM-* headers and disable caching for API calls.
+```sh
+xmplus nodes
+xmplus add 42
+systemctl status XMPlus.service
+```
 
-For managed VLESS encryption, generate the pair in the matching panel or import it from an existing Custom 3 node before moving it. Import reads the existing configuration without restarting the service. Back up the encrypted panel records and their master key separately. Keep the node configuration private. Never log installation requests or responses.
+Existing shared installations can update through the panel first. Run `xmplus assets` to install missing host defaults. Existing node settings are preserved. Each new worker gets its own routing credentials, outbound configuration and rule list. See [VPS management](FLEET.md).
 
-An encrypted install or reinstall requires the matching panel update. The installer verifies the supplied native X25519 authentication pair before registration and fails closed on missing or inconsistent keys. It never generates a replacement. Existing installations are unchanged until an administrator explicitly runs a command. Manual local configurations and the standalone vlessenc command remain supported.
+### Downloads and installed files
 
-File-based TLS needs /etc/XMPlus/certs/ID.crt and ID.key in advance. DNS challenges need manual configuration. HTTP and TLS challenges require a valid domain and reachable challenge port. The installer does not change firewall rules or replace existing services.
+[Installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/XMPlus-linux-amd64) · [Configuration samples and rulelist](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/SHA256SUMS)
 
-For a port conflict, fix the listen port and request a new command. If the command reports a lost final response, check systemctl status XMPlus-ID and journalctl -u XMPlus-ID before retrying. Do not start a second copy of an existing node.
+| Path under /etc/XMPlus | Purpose |
+| --- | --- |
+| geoip.dat and geosite.dat | Downloaded together from [Loyalsoldier releases](https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest). The installer verifies both SHA-256 digests and checks that Xray can read the pair. |
+| rulelist | [Default local detection rules](files/rulelist), including speed-test and torrent patterns. New nodes get independent copies. |
+| config.yml.example, dns.json, inbound.json, outbound.json, route.json | [Reference files](files). Sample credentials and routing rules remain inactive. |
+| ID/config.yml and ID/rulelist | Active node configuration and local rules. |
+| ID/geoip.dat and ID/geosite.dat | Initially hard-linked to the host files. Use the panel to update individual nodes. Avoid editing linked files in place. |
+
+If asset download fails, check outbound HTTPS to GitHub and retry with `/usr/local/bin/XMPlus add 42` using the intended ID. If the panel reports an existing assignment, verify the original VPS before removing it. An active or pending assignment cannot be claimed from another VPS.
 
 ## Custom 2 changes
 
@@ -51,7 +72,7 @@ Custom 5 checks the matching panel at startup and on the regular node refresh (a
 
 ## Panel upgrades
 
-Upgrade earlier managed nodes once using the matching panel's bootstrap command. Custom 6 polls for an explicit admin request during node refresh. The service needs root, Linux AMD64, systemd-run with --collect, flock, and outbound HTTPS to the GitHub API and release assets. Only newer stable v1.4.0-custom.N releases in hosseinpv1379/XMPlus-Custom are eligible. The node checks GitHub's asset SHA-256 before switching binaries. A transient unit restarts just that node and restores its previous binary if startup fails. Connections may drop briefly. Check the reported running version after restart. A missing confirmation requires checking connectivity and the system journal.
+Use **Check and update** on a connected node. An upgrade replaces the shared executable and restarts all workers on the VPS. Verify the reported version and check `journalctl -u XMPlus.service` if a worker fails to reconnect.
 
 ## Custom 7 monitoring and route groups
 
