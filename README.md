@@ -2,23 +2,17 @@
 
 Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/XMPlusDev/XMPlus/tree/4b7e8bb913a543d94a8dfdd3fec2d9d529cd0567) with [Xray-core v26.11.9](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9).
 
-## Install on Linux AMD64
+## Quick install · Linux AMD64
 
-1. Install the matching Custom 12 panel update and enable the Server API. Use HTTPS and forward the X-XM-* headers.
-2. In **Servers**, save an unassigned server record and note its numeric ID. Use a distinct listening port for each node on the same address.
-3. On the VPS, open a root shell with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). Run the following block.
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/SHA256SUMS)
 
-```sh
-(
-  set -eu
-  umask 077
-  installer=$(mktemp)
-  trap 'rm -f -- "$installer"' EXIT
-  curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/install.py -o "$installer"
-  printf '%s  %s\n' '87195ee48c1105010f873bcbcffe4989ce26c9bb1ba8557d22617432fee1b40f' "$installer" | sha256sum -c -
-  /usr/bin/python3 -I "$installer"
-)
+Apply the Custom 12 or later panel update, enable the Server API and create an unassigned server record. Use a distinct listening port for each node on the same address. On the VPS, open a root shell with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). Copy this single line.
+
+```bash
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/install.sh -o "$f"; echo "e976d2c1261bb631f2909870165c2149d39ba5755ea02a7f1e0614694fa8a131  $f" | sha256sum -c -; bash "$f" )
 ```
+
+The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
 
 Enter the panel URL, node ID and panel API key when prompted. Keep the key private. The installer stores it in /etc/XMPlus/.panel.json with root-only permissions. Each VPS uses one panel, one binary and one XMPlus.service. Open the listening port in the firewall separately. For file-based TLS, place the certificate and key in /etc/XMPlus/certs/ID.crt and ID.key first.
 
@@ -36,17 +30,17 @@ Existing shared installations can update through the panel first. Run `xmplus as
 
 ### Downloads and installed files
 
-[Installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/XMPlus-linux-amd64) · [Configuration samples and rulelist](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |
-| geoip.dat and geosite.dat | Downloaded together from [Loyalsoldier releases](https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest). The installer verifies both SHA-256 digests and checks that Xray can read the pair. |
+| geoip.dat and geosite.dat | Packaged by GitHub Actions from [Loyalsoldier releases](https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest). The workflow checks both SHA-256 digests and tests the pair with Xray before publication. |
 | rulelist | [Default local detection rules](files/rulelist), including speed-test and torrent patterns. New nodes get independent copies. |
 | config.yml.example, dns.json, inbound.json, outbound.json, route.json | [Reference files](files). Sample credentials and routing rules remain inactive. |
 | ID/config.yml and ID/rulelist | Active node configuration and local rules. |
 | ID/geoip.dat and ID/geosite.dat | Initially hard-linked to the host files. Use the panel to update individual nodes. Avoid editing linked files in place. |
 
-If asset download fails, check outbound HTTPS to GitHub and retry with `/usr/local/bin/XMPlus add 42` using the intended ID. If the panel reports an existing assignment, verify the original VPS before removing it. An active or pending assignment cannot be claimed from another VPS.
+If the initial download fails, check HTTPS access to GitHub and run the installer again. If the panel reports an existing assignment, verify the original VPS before removing it. An active or pending assignment cannot be claimed from another VPS.
 
 ## Custom 2 changes
 

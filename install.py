@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -182,7 +183,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.12/XMPlus-linux-amd64'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -192,21 +193,60 @@ def confirm(node, message):
             raise PanelError('Cancelled')
 
 
-def download(temp):
-    path = Path(temp)/'XMPlus'
-    subprocess.run(['curl', '-qfsSL', '--proto', '=https', '--proto-redir', '=https',
-                    '--retry', '2', RELEASE, '-o', str(path)], check=True)
+DEFAULTS = ('config.yml', 'dns.json', 'route.json', 'inbound.json', 'outbound.json', 'rulelist')
+GEODATA = ('geoip.dat', 'geosite.dat', 'geo-version')
+
+
+def unpack_release(package, checksums, temp):
     digest = hashlib.sha256()
-    with path.open('rb') as binary:
+    with package.open('rb') as binary:
         for chunk in iter(lambda: binary.read(1048576), b''):
             digest.update(chunk)
-    checksums = subprocess.check_output(['curl','-qfsSL','--proto','=https','--proto-redir','=https',
-        '--retry','2',RELEASE.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
-    if digest.hexdigest()+'  XMPlus-linux-amd64' not in checksums.splitlines():
-        raise PanelError('Invalid backend checksum')
+    if digest.hexdigest()+'  XMPlus-linux-amd64.zip' not in checksums.splitlines():
+        raise PanelError('Invalid release checksum')
+    with zipfile.ZipFile(package) as archive:
+        for name in ('XMPlus',) + DEFAULTS + GEODATA:
+            info = archive.getinfo(name)
+            if not 0 < info.file_size <= 256 * 1024 * 1024:
+                raise PanelError('Invalid release member: '+name)
+            with archive.open(info) as src, (temp/name).open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+    if not re.fullmatch(rb'[0-9]{12,14}', (temp/'geo-version').read_bytes()):
+        raise PanelError('Invalid geodata version')
+    path = temp/'XMPlus'
     path.chmod(0o700)
     return path
 
+
+def download(temp):
+    temp = Path(temp)
+    package = temp/'release.zip'
+    curl = ['curl', '-qfsSL', '--proto', '=https', '--proto-redir', '=https',
+            '--retry', '3', '--connect-timeout', '20', '--max-time', '600']
+    print('Downloading the complete XMPlus release...')
+    subprocess.run(curl+[RELEASE, '-o', str(package)], check=True)
+    checksums = subprocess.check_output(curl+[RELEASE.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
+    return unpack_release(package, checksums, temp)
+
+
+def install_assets(temp, home, created):
+    # Preserve local configuration and never mix different geodata releases.
+    pair = [home/'geoip.dat', home/'geosite.dat']
+    if any(p.is_symlink() for p in pair) or any(p.exists() for p in pair) and not all(
+            p.is_file() and p.stat().st_size for p in pair):
+        raise PanelError('Back up the incomplete or linked geodata pair before installing')
+    names = DEFAULTS if pair[0].exists() else DEFAULTS + GEODATA
+    for name in names:
+        target = home / {'config.yml':'config.yml.example', 'geo-version':'.geo-version'}.get(name,name)
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise PanelError('Unexpected asset path: '+str(target))
+        if target.exists():
+            if name == 'geo-version':
+                raise PanelError('Found a geodata version without matching files')
+            continue
+        with (temp/name).open('rb') as src, target.open('xb') as dst:
+            created.append(target)
+            shutil.copyfileobj(src, dst)
 
 
 HOME = Path('/etc/XMPlus')
@@ -347,6 +387,7 @@ def prepare(base, node):
             path = download(temp)
             created = []
             try:
+                install_assets(Path(temp), HOME, created)
                 for target, content in [(SCRIPT, Path(__file__).read_bytes()), (UNIT, SERVICE.encode()),
                                         (HOST, json.dumps(dict(origin=base,key=key)).encode())]:
                     write(target, content)
