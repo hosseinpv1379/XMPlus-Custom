@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -39,18 +38,58 @@ func smartNode(parent *api.NodeInfo, p api.SmartPort) (*api.NodeInfo, error) {
 	if !ok || typ == "" || smartProtocols[strings.ToLower(parent.NodeType)] == "" || p.Port < 1 || p.Port > 65535 || strconv.Itoa(p.Port) == parent.Port || strings.Contains(parent.Port, "-") {
 		return nil, fmt.Errorf("invalid Smart port or protocol")
 	}
+	// The suffix prevents older nodes from accepting an override as inherited security.
+	net = strings.TrimSuffix(net, ":secure")
 	if proto == "shadowsocks" && net != "tcp" && net != "http" {
 		return nil, fmt.Errorf("Shadowsocks requires TCP")
 	}
-	if parent.TLSType == "reality" && (net == "ws" || net == "httpupgrade" || net == "kcp") {
+	n := *parent
+	if p.Security != "" {
+		n.TLSType = p.Security
+		switch p.Security {
+		case "tls":
+			if parent.TLSType != "tls" || n.CertMode == "none" || n.CertMode == "" {
+				n.CertMode = "file"
+				if p.SNI != "" {
+					n.CertDomain = p.SNI
+				}
+				n.CurvePreferences = "X25519"
+				n.Fingerprint = ""
+				if n.CertDomain == "" {
+					return nil, fmt.Errorf("missing TLS server name")
+				}
+			}
+		case "reality":
+			if parent.TLSType != "reality" {
+				if p.Dest == "" || p.SNI == "" || p.PrivateKey == "" {
+					return nil, fmt.Errorf("missing REALITY settings")
+				}
+				n.Dest, n.PrivateKey = p.Dest, p.PrivateKey
+				n.ServerNames, n.ShortIds = []string{p.SNI}, []string{p.ShortID}
+			}
+		case "none":
+		default:
+			return nil, fmt.Errorf("invalid Smart security")
+		}
+		if n.TLSType != "reality" {
+			n.PrivateKey, n.Dest = "", ""
+			n.ShortIds, n.ServerNames = nil, nil
+		}
+	}
+	if n.TLSType == "reality" && (net == "ws" || net == "httpupgrade" || net == "kcp") {
 		return nil, fmt.Errorf("transport incompatible with REALITY")
 	}
-	n := *parent
 	n.NodeType, n.Port, n.Transport = typ, strconv.Itoa(p.Port), net
 	n.SmartPorts = nil
 	n.SmartListener = true
 	n.Flow, n.Host, n.Path, n.Mode, n.Seed, n.Authority, n.ServiceName = "", "", "", "", "", "", ""
 	n.XHTTP, n.Header = nil, nil
+	if len(p.Host) > 1024 || strings.ContainsAny(p.Host, " /\\?#\t\r\n\x00") {
+		return nil, fmt.Errorf("invalid Smart Host")
+	}
+	if net == "http" || net == "ws" || net == "httpupgrade" || net == "xhttp" {
+		n.Host = p.Host
+	}
 	n.NoGRPCHeader, n.NoSSEHeader, n.ProxyProtocol, n.HeartbeatPeriod = false, false, false, 0
 	if typ != "Vless" || parent.NodeType != "Vless" {
 		n.Encryption = ""
@@ -79,7 +118,7 @@ func smartNode(parent *api.NodeInfo, p api.SmartPort) (*api.NodeInfo, error) {
 		}
 		if net == "http" {
 			n.Transport = "tcp"
-			n.Header, _ = json.Marshal(map[string]any{"type": "http", "request": map[string]any{"path": []string{p.Path}}})
+			n.Header = api.HTTPHeader(p.Path, p.Host)
 		}
 	default:
 		return nil, fmt.Errorf("unknown Smart transport")
@@ -113,6 +152,9 @@ func (c *Controller) addSmartUsers(n *api.NodeInfo, users []api.SubscriptionInfo
 func (c *Controller) startSmart(n *api.NodeInfo, tag string) error {
 	cfg := *c.config
 	cfg.EnableFallback = false
+	if n.TLSType == "tls" && cfg.CertConfig == nil {
+		return fmt.Errorf("missing TLS certificate configuration")
+	}
 	if c.nodeInfo.NodeType != "Vless" {
 		cfg.VLESSDecryption = "none"
 		n.Encryption = ""

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -21,10 +22,25 @@ type Config struct {
 	RuleListPath    string `mapstructure:"RuleListPath"`
 }
 
+func HTTPHeader(path, host string) json.RawMessage {
+	request := map[string]any{"path": strings.Split(path, ",")}
+	if host != "" {
+		request["headers"] = map[string][]string{"Host": strings.Split(host, ",")}
+	}
+	header, _ := json.Marshal(map[string]any{"type": "http", "request": request})
+	return header
+}
+
 type SmartPort struct {
-	Kind string `json:"kind"`
-	Port int    `json:"port"`
-	Path string `json:"path,omitempty"`
+	Security   string `json:"security,omitempty"`
+	Host       string `json:"host,omitempty"`
+	SNI        string `json:"sni,omitempty"`
+	Dest       string `json:"dest,omitempty"`
+	PrivateKey string `json:"privateKey,omitempty"`
+	ShortID    string `json:"shortId,omitempty"`
+	Kind       string `json:"kind"`
+	Port       int    `json:"port"`
+	Path       string `json:"path,omitempty"`
 }
 
 type NodeInfo struct {

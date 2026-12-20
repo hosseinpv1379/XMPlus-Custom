@@ -195,3 +195,39 @@ func TestSmartMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestPathSecurityAndHost(t *testing.T) {
+	parent := &api.NodeInfo{NodeType: "Vless", Port: "443", TLSType: "reality", PrivateKey: "primary", CertMode: "none"}
+	p := api.SmartPort{Kind: "vmess-ws:secure", Security: "tls", SNI: "edge.example.org", Port: 8443, Host: "origin.example.org", Path: "/ws"}
+	n, e := smartNode(parent, p)
+	check(t, e)
+	if n.CertMode != "file" || n.TLSType != "tls" || n.PrivateKey != "" || n.Host != p.Host || parent.PrivateKey != "primary" {
+		t.Fatal("TLS override")
+	}
+	if err := (&Controller{config: &Config{}}).startSmart(n, "test"); err == nil {
+		t.Fatal("accepted missing certificate config")
+	}
+	p.Kind, p.Security = "shadowsocks-http:secure", "none"
+	n, e = smartNode(parent, p)
+	check(t, e)
+	if n.TLSType != "none" || !strings.Contains(string(n.Header), `"Host":["origin.example.org"]`) {
+		t.Fatal("HTTP override")
+	}
+	_, e = InboundBuilder(&Config{}, n, "smart")
+	check(t, e)
+	parent.TLSType = "tls"
+	p.Security = "reality"
+	if _, e = smartNode(parent, p); e == nil {
+		t.Fatal("missing REALITY credentials")
+	}
+	p.PrivateKey, p.Dest, p.ShortID = "child", "example.org:443", "aa"
+	n, e = smartNode(parent, p)
+	check(t, e)
+	if n.PrivateKey != "child" || n.ServerNames[0] != p.SNI || n.ShortIds[0] != "aa" {
+		t.Fatal("REALITY override")
+	}
+	p.Kind = "vless-ws:secure"
+	if _, e = smartNode(parent, p); e == nil {
+		t.Fatal("accepted WS REALITY")
+	}
+}

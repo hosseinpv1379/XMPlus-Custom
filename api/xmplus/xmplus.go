@@ -457,11 +457,8 @@ func (c *APIClient) parseNodeResponse(s *serverConfig) (*api.NodeInfo, error) {
 			htype := t.Get("type").MustString()
 			if htype == "http" {
 				path = t.Get("request").Get("path").MustString()
-				header, _ = json.Marshal(map[string]any{
-					"type": "http",
-					"request": map[string]any{
-						"path": path,
-					}})
+				host = t.Get("request").Get("headers").Get("Host").MustString()
+				header = api.HTTPHeader(path, host)
 			} else {
 				header, _ = json.Marshal(map[string]any{
 					"type": "none",
