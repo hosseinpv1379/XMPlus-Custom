@@ -8,7 +8,11 @@ fetch() {
 }
 mkdir "$tmp/files"
 cp files/{config.yml,dns.json,inbound.json,outbound.json,route.json,rulelist} "$tmp/files/"
-fetch "https://api.github.com/repos/$repo/releases/latest" "$tmp/release.json"
+if [[ -n ${GH_TOKEN:-} ]]; then
+    gh api "repos/$repo/releases/latest" > "$tmp/release.json"
+else
+    fetch "https://api.github.com/repos/$repo/releases/latest" "$tmp/release.json"
+fi
 tag=$(jq -er 'select(.draft==false and .prerelease==false) | .tag_name' "$tmp/release.json")
 [[ $tag =~ ^[0-9]{12,14}$ ]]
 printf %s "$tag" > "$tmp/files/geo-version"
@@ -23,4 +27,5 @@ tar -czf XMPlus-files.tar.gz -C "$tmp" files
 cp XMPlus-linux-amd64 "$tmp/XMPlus"
 zip -qj XMPlus-linux-amd64.zip "$tmp/XMPlus" "$tmp/files/"* install.py install.sh
 unzip -tq XMPlus-linux-amd64.zip
-sha256sum XMPlus-linux-amd64 XMPlus-linux-amd64.zip install.sh install.py XMPlus-files.tar.gz > SHA256SUMS
+cp XMPlus-linux-amd64 xmplus
+sha256sum XMPlus-linux-amd64 xmplus XMPlus-linux-amd64.zip install.sh install.py XMPlus-files.tar.gz > SHA256SUMS
