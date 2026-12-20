@@ -150,6 +150,10 @@ func InboundBuilder(config *Config, nodeInfo *api.NodeInfo, tag string) (*core.I
 		}
 
 		proxySetting.NetworkList = &conf.NetworkList{"tcp", "udp"}
+		// The extra Smart path uses a TCP stream, including its TLS or REALITY layer.
+		if nodeInfo.SmartListener {
+			proxySetting.NetworkList = &conf.NetworkList{"tcp"}
+		}
 
 	case "dokodemo-door":
 		protocol = "dokodemo-door"

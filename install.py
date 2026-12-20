@@ -184,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.22/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -24,32 +25,89 @@ type smartHandler struct {
 func (h *smartHandler) GetInbound() proxy.Inbound { return h.getter.GetInbound() }
 func (h *smartHandler) Tag() string               { return h.name }
 
+// Three protocols with seven transports plus two Shadowsocks TCP modes.
+// One of the 23 combinations is always the primary listener.
+const maxSmartPorts = 22
+
+var smartProtocols = map[string]string{
+	"vmess": "Vmess", "vless": "Vless", "trojan": "Trojan", "shadowsocks": "Shadowsocks",
+}
+
 func smartNode(parent *api.NodeInfo, p api.SmartPort) (*api.NodeInfo, error) {
-	n := *parent
-	if (n.NodeType != "Vmess" && n.NodeType != "Vless") || p.Port < 1 || p.Port > 65535 || strconv.Itoa(p.Port) == n.Port || strings.Contains(n.Port, "-") {
-		return nil, fmt.Errorf("invalid Smart port or parent")
+	proto, net, ok := strings.Cut(p.Kind, "-")
+	typ := smartProtocols[proto]
+	if !ok || typ == "" || smartProtocols[strings.ToLower(parent.NodeType)] == "" || p.Port < 1 || p.Port > 65535 || strconv.Itoa(p.Port) == parent.Port || strings.Contains(parent.Port, "-") {
+		return nil, fmt.Errorf("invalid Smart port or protocol")
 	}
-	n.Port = strconv.Itoa(p.Port)
+	if proto == "shadowsocks" && net != "tcp" && net != "http" {
+		return nil, fmt.Errorf("Shadowsocks requires TCP")
+	}
+	if parent.TLSType == "reality" && (net == "ws" || net == "httpupgrade" || net == "kcp") {
+		return nil, fmt.Errorf("transport incompatible with REALITY")
+	}
+	n := *parent
+	n.NodeType, n.Port, n.Transport = typ, strconv.Itoa(p.Port), net
 	n.SmartPorts = nil
-	n.Transport = "tcp"
-	n.Flow, n.Host, n.Path, n.Mode = "", "", "", ""
+	n.SmartListener = true
+	n.Flow, n.Host, n.Path, n.Mode, n.Seed, n.Authority, n.ServiceName = "", "", "", "", "", "", ""
 	n.XHTTP, n.Header = nil, nil
-	n.NoGRPCHeader, n.NoSSEHeader, n.ProxyProtocol = false, false, false
-	switch p.Kind {
-	case "vmess-tcp":
-		n.NodeType = "Vmess"
+	n.NoGRPCHeader, n.NoSSEHeader, n.ProxyProtocol, n.HeartbeatPeriod = false, false, false, 0
+	if typ != "Vless" || parent.NodeType != "Vless" {
 		n.Encryption = ""
-	case "vless-tcp":
-		n.NodeType = "Vless"
-	case "vless-xhttp":
-		if !strings.HasPrefix(p.Path, "/") || len(p.Path) > 256 || strings.ContainsAny(p.Path, " \t\r\n?#") {
-			return nil, fmt.Errorf("invalid Smart XHTTP path")
+	}
+	if typ == "Shadowsocks" {
+		n.CypherMethod = "chacha20-ietf-poly1305"
+		n.ServerKey = ""
+	}
+	if len(p.Path) > 256 || strings.ContainsAny(p.Path, " \t\r\n?#\x00") {
+		return nil, fmt.Errorf("invalid Smart path")
+	}
+	switch net {
+	case "tcp", "kcp":
+	case "grpc":
+		if p.Path == "" || strings.Contains(p.Path, "/") {
+			return nil, fmt.Errorf("invalid Smart service name")
 		}
-		n.NodeType, n.Transport, n.Mode, n.Path = "Vless", "xhttp", "auto", p.Path
+		n.ServiceName = p.Path
+	case "ws", "httpupgrade", "xhttp", "http":
+		if !strings.HasPrefix(p.Path, "/") {
+			return nil, fmt.Errorf("invalid Smart path")
+		}
+		n.Path = p.Path
+		if net == "xhttp" {
+			n.Mode = "auto"
+		}
+		if net == "http" {
+			n.Transport = "tcp"
+			n.Header, _ = json.Marshal(map[string]any{"type": "http", "request": map[string]any{"path": []string{p.Path}}})
+		}
 	default:
 		return nil, fmt.Errorf("unknown Smart transport")
 	}
 	return &n, nil
+}
+
+func (c *Controller) addSmartUsers(n *api.NodeInfo, users []api.SubscriptionInfo, tag string) error {
+	switch n.NodeType {
+	case "Vmess":
+		return c.addInboundSubscriptions(c.buildVmessUser(&users), tag)
+	case "Vless":
+		return c.addInboundSubscriptions(c.buildVlessUser(&users, ""), tag)
+	case "Trojan":
+		return c.addInboundSubscriptions(c.buildTrojanUser(&users), tag)
+	case "Shadowsocks":
+		// The primary protocol can use a different credential format.
+		// Never mutate the shared subscription list.
+		accounts := append([]api.SubscriptionInfo(nil), users...)
+		for i := range accounts {
+			if accounts[i].UUID == "" {
+				return fmt.Errorf("missing Smart subscription ID")
+			}
+			accounts[i].Passwd = accounts[i].UUID
+		}
+		return c.addInboundSubscriptions(c.buildSSUser(&accounts, n.CypherMethod), tag)
+	}
+	return fmt.Errorf("unsupported Smart protocol")
 }
 
 func (c *Controller) startSmart(n *api.NodeInfo, tag string) error {
@@ -88,7 +146,7 @@ func (c *Controller) stopSmart() {
 
 func (c *Controller) syncSmart(deleted, added []api.SubscriptionInfo) {
 	ports := c.nodeInfo.SmartPorts
-	if len(ports) == 0 || len(ports) > 2 {
+	if len(ports) == 0 || len(ports) > maxSmartPorts {
 		c.stopSmart()
 		return
 	}
@@ -96,7 +154,13 @@ func (c *Controller) syncSmart(deleted, added []api.SubscriptionInfo) {
 		c.smart = make(map[api.SmartPort]string)
 	}
 	wanted := make(map[api.SmartPort]*api.NodeInfo)
+	seen := make(map[int]bool)
 	for _, p := range ports {
+		if seen[p.Port] {
+			log.Printf("duplicate Smart port %d", p.Port)
+			continue
+		}
+		seen[p.Port] = true
 		n, err := smartNode(c.nodeInfo, p)
 		if err != nil {
 			log.Printf("Smart port %d: %v", p.Port, err)
@@ -130,11 +194,7 @@ func (c *Controller) syncSmart(deleted, added []api.SubscriptionInfo) {
 			err = c.removeInboundSubscriptions(emails, tag)
 		}
 		if err == nil && len(users) > 0 {
-			if n.NodeType == "Vmess" {
-				err = c.addInboundSubscriptions(c.buildVmessUser(&users), tag)
-			} else {
-				err = c.addInboundSubscriptions(c.buildVlessUser(&users, ""), tag)
-			}
+			err = c.addSmartUsers(n, users, tag)
 		}
 		if err != nil {
 			_ = c.removeInbound(tag)

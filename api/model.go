@@ -28,6 +28,7 @@ type SmartPort struct {
 }
 
 type NodeInfo struct {
+	SmartListener        bool
 	SmartPorts           []SmartPort
 	NodeType             string
 	NodeID               int

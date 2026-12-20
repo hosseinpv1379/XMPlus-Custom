@@ -37,7 +37,15 @@ func TestSmartPorts(t *testing.T) {
 	}()
 	var ports []int
 	var listeners []net.Listener
-	for range 3 {
+	var kinds []string
+	for _, proto := range []string{"vless", "vmess", "trojan", "shadowsocks"} {
+		for _, tr := range []string{"tcp", "http", "ws", "httpupgrade", "grpc", "xhttp", "kcp"} {
+			if proto != "shadowsocks" || tr == "tcp" || tr == "http" {
+				kinds = append(kinds, proto+"-"+tr)
+			}
+		}
+	}
+	for range kinds {
 		l, e := net.Listen("tcp", "127.0.0.1:0")
 		check(t, e)
 		listeners = append(listeners, l)
@@ -45,7 +53,16 @@ func TestSmartPorts(t *testing.T) {
 	}
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"server":{"type":"Vless","listeningport":"%d","listenip":"127.0.0.1","networkSettings":{"transport":"tcp","smartPorts":[{"kind":"vmess-tcp","port":%d},{"kind":"vless-xhttp","port":%d,"path":"/smart"}]}}}`, ports[0], ports[1], ports[2])
+		var extra []api.SmartPort
+		for i, kind := range kinds[1:] {
+			path := "/smart"
+			if strings.HasSuffix(kind, "-grpc") {
+				path = "smart"
+			}
+			extra = append(extra, api.SmartPort{Kind: kind, Port: ports[i+1], Path: path})
+		}
+		payload, _ := json.Marshal(extra)
+		fmt.Fprintf(w, `{"server":{"type":"Vless","listeningport":"%d","listenip":"127.0.0.1","networkSettings":{"transport":"tcp","smartPorts":%s}}}`, ports[0], payload)
 	}))
 	defer panel.Close()
 	n, err := xmplus.New(&api.Config{NodeID: 7, APIHost: panel.URL, Key: "test"}).GetNodeInfo()
@@ -66,16 +83,38 @@ func TestSmartPorts(t *testing.T) {
 	c := &Controller{server: server, config: cfg, nodeInfo: n, ibm: server.GetFeature(inbound.ManagerType()).(inbound.Manager), stm: server.GetFeature(stats.ManagerType()).(stats.Manager), Tag: "in", subscriptionList: &users}
 	check(t, c.addNewSubscription(&users, n))
 	c.syncSmart(nil, nil)
-	if len(c.smart) != 2 {
+	if len(c.smart) != len(kinds)-1 {
 		t.Fatal("missing extra listeners")
 	}
-	for i, typ := range []string{"Vless", "Vmess", "Vless"} {
-		network := "tcp"
-		if i == 2 {
-			network = "xhttp"
+	for i, kind := range kinds {
+		typ, network, _ := strings.Cut(kind, "-")
+		t.Log(kind)
+		endpoint := map[string]any{"address": "127.0.0.1", "port": ports[i]}
+		settings := map[string]any{}
+		if typ == "trojan" || typ == "shadowsocks" {
+			endpoint["password"] = users[0].UUID
+			if typ == "shadowsocks" {
+				endpoint["method"] = "chacha20-ietf-poly1305"
+			}
+			settings["servers"] = []any{endpoint}
+		} else {
+			endpoint["users"] = []any{map[string]string{"id": users[0].UUID, "encryption": "none", "security": "auto"}}
+			settings["vnext"] = []any{endpoint}
 		}
+		stream := map[string]any{"network": network}
+		switch network {
+		case "ws", "httpupgrade", "xhttp":
+			stream[network+"Settings"] = map[string]string{"path": "/smart"}
+		case "grpc":
+			stream["grpcSettings"] = map[string]string{"serviceName": "smart"}
+		case "http":
+			stream["network"] = "tcp"
+			stream["tcpSettings"] = json.RawMessage(`{"header":{"type":"http","request":{"path":["/smart"]}}}`)
+		}
+		raw, err := json.Marshal(map[string]any{"protocol": typ, "settings": settings, "streamSettings": stream})
+		check(t, err)
 		var outbound conf.OutboundDetourConfig
-		check(t, json.Unmarshal([]byte(fmt.Sprintf(`{"protocol":"%s","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"id":"%s","encryption":"none","security":"auto"}]}]},"streamSettings":{"network":"%s","xhttpSettings":{"path":"/smart","mode":"auto"}}}`, strings.ToLower(typ), ports[i], users[0].UUID, network)), &outbound))
+		check(t, json.Unmarshal(raw, &outbound))
 		out, e := outbound.Build()
 		check(t, e)
 		client := instance(t, nil, out)
@@ -104,11 +143,11 @@ func TestSmartPorts(t *testing.T) {
 		conn.Close()
 	}
 	up, down, _, _ := c.getTraffic(c.buildUserTag(&users[0]))
-	if up != 12 || down != 12 {
+	if up != int64(4*len(kinds)) || down != up {
 		t.Fatalf("shared traffic %d %d", up, down)
 	}
 	c.syncSmart(users, nil)
-	if len(c.smart) != 2 {
+	if len(c.smart) != len(kinds)-1 {
 		t.Fatal("failed to remove users")
 	}
 	n.SmartPorts = nil
@@ -120,5 +159,39 @@ func TestSmartPorts(t *testing.T) {
 	}
 	if _, e := c.ibm.GetHandler(context.Background(), "in"); e != nil {
 		t.Fatal("primary lost")
+	}
+}
+
+func TestSmartMatrix(t *testing.T) {
+	for _, proto := range []string{"vless", "vmess", "trojan", "shadowsocks"} {
+		for _, netw := range []string{"tcp", "http", "ws", "httpupgrade", "grpc", "xhttp", "kcp"} {
+			kind := proto + "-" + netw
+			t.Run(kind, func(t *testing.T) {
+				path := "/smart"
+				if netw == "grpc" {
+					path = "smart"
+				}
+				p := api.SmartPort{Kind: kind, Port: 12345, Path: path}
+				parent := &api.NodeInfo{NodeType: "Trojan", Port: "443", Transport: "tcp", Flow: "xtls-rprx-vision"}
+				n, err := smartNode(parent, p)
+				if proto == "shadowsocks" && netw != "tcp" && netw != "http" {
+					if err == nil {
+						t.Fatal("accepted unsupported SS transport")
+					}
+					return
+				}
+				check(t, err)
+				if n.Flow != "" || n.NodeType != smartProtocols[proto] {
+					t.Fatal("inherited primary fields")
+				}
+				_, err = InboundBuilder(&Config{}, n, "smart")
+				check(t, err)
+				parent.TLSType = "reality"
+				_, err = smartNode(parent, p)
+				if (err != nil) != (netw == "ws" || netw == "httpupgrade" || netw == "kcp") {
+					t.Fatal("unexpected REALITY compatibility")
+				}
+			})
+		}
 	}
 }
