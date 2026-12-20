@@ -1,4 +1,4 @@
-"""Install XMPlus interactively or manage nodes under a single systemd service."""
+"""Install XMPlus unattended or manage nodes under a single systemd service."""
 import fcntl
 import getpass
 import time
@@ -184,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -381,7 +381,8 @@ def shortcut():
     if not os.path.lexists(link):
         link.symlink_to(BIN)
     elif not link.is_symlink() or os.readlink(link)!=str(BIN):
-        print('Existing xmplus command preserved. Run /usr/local/bin/XMPlus menu.')
+        return str(BIN)+' menu'
+    return 'xmplus'
 
 
 def bootstrap():
@@ -393,8 +394,7 @@ def bootstrap():
     BIN.parent.mkdir(parents=True, exist_ok=True)
     if any(os.path.lexists(p) for p in (HOST, BIN, UNIT, SCRIPT, HOME/'.unconfigured')):
         check_host()
-        shortcut()
-        return
+        return shortcut()
     if (any(HOME.glob('*/.shared')) or subprocess.run(
             ['systemctl','cat',UNIT.name], stdout=subprocess.DEVNULL).returncode == 0):
         raise PanelError('Existing XMPlus installation. No files replaced')
@@ -410,11 +410,23 @@ def bootstrap():
             os.replace(path, BIN)
             created.append(BIN)
             system('daemon-reload')
-            shortcut()
+            return shortcut()
         except BaseException:
             for target in reversed(created):
                 clear(target)
             raise
+
+
+def install_host(upgrade=False):
+    command = bootstrap()
+    if SCRIPT.read_bytes()!=Path(__file__).read_bytes():
+        if upgrade:
+            with (HOME/'.fleet.lock').open('a') as fleet:
+                fcntl.flock(fleet,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                update(RELEASE)
+        else:
+            print('Existing installation preserved. Use --upgrade to update and restart active nodes.')
+    print('XMPlus is installed. Run '+command+' to manage your nodes.')
 
 
 def backup():
@@ -664,18 +676,12 @@ def safe_message(exc):
 if __name__ == '__main__':
     os.umask(0o077)
     try:
-        if len(sys.argv) == 1:
+        if len(sys.argv) == 1 or sys.argv[1:] == ['--upgrade']:
             if os.geteuid() or os.uname().sysname != 'Linux' or os.uname().machine != 'x86_64' or not Path('/run/systemd/system').is_dir():
                 raise PanelError('Run as root on Linux AMD64 with systemd')
             with Path('/root/.xmplus-host.lock').open('a') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX)
-                bootstrap()
-                if SCRIPT.read_bytes()!=Path(__file__).read_bytes():
-                    if input('Update the existing shared installation and restart active nodes? [y/N] ').strip().lower()=='y':
-                        with (HOME/'.fleet.lock').open('a') as fleet:
-                            fcntl.flock(fleet,fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            update(RELEASE)
-            subprocess.run([str(BIN),'menu'],check=True)
+                install_host(upgrade=len(sys.argv)==2)
             sys.exit(0)
         if len(sys.argv)==2 and sys.argv[1] in ('configure','backup','update'):
             if os.geteuid():

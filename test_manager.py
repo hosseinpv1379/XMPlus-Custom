@@ -48,6 +48,23 @@ class Manager(unittest.TestCase):
                 patch('getpass.getpass',return_value='test-only'):
             i.configure()
 
+    def test_unattended_install_and_repeat(self):
+        with patch('builtins.input',side_effect=AssertionError('unexpected prompt')), \
+                patch('getpass.getpass',side_effect=AssertionError('unexpected password')), \
+                patch.object(i,'update') as upgrade, patch('builtins.print') as output:
+            i.install_host()
+            output.assert_called_with('XMPlus is installed. Run xmplus to manage your nodes.')
+            i.SCRIPT.write_text('earlier release')
+            i.install_host()
+            self.assertEqual(i.SCRIPT.read_text(),'earlier release')
+            upgrade.assert_not_called()
+            self.assertFalse(i.HOST.exists())
+            self.assertEqual(self.download.call_count,1)
+            self.system.assert_called_once_with('daemon-reload')
+            self.run_cmd.assert_called_once_with(['systemctl','cat',i.UNIT.name],stdout=subprocess.DEVNULL)
+            i.install_host(upgrade=True)
+            upgrade.assert_called_once_with(i.RELEASE)
+
     def test_setup_and_repeat(self):
         i.bootstrap()
         self.assertFalse(i.HOST.exists())
@@ -80,7 +97,7 @@ class Manager(unittest.TestCase):
         original = i.SCRIPT.read_bytes()
         self.system.side_effect = [RuntimeError(),None]
         with patch.object(i,'backup'), patch.object(subprocess,'check_output',
-                return_value=b'XMPlus v1.4.0-custom.14+xray'), self.assertRaises(RuntimeError):
+                return_value=b'XMPlus v1.4.0-custom.15+xray'), self.assertRaises(RuntimeError):
             i.update(i.RELEASE)
         self.assertEqual(i.BIN.read_bytes(),b'previous')
         self.assertEqual(i.SCRIPT.read_bytes(),original)

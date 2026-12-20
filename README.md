@@ -4,7 +4,7 @@ Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/X
 
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -15,12 +15,12 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/install.sh -o "$f"; echo "881c21103fa9c6b204c9f0bd5d3f6e7ba6284e25417ebc1b817766e127405bd1  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/install.sh -o "$f"; echo "ca909bca34078f9da4101625d15472cd1b0607da474c477ac8f538ec6f1593b8  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
 
-The installer opens the manager. Exit with 0 and run `xmplus` to return at any time. The shared service stays disabled until you configure the panel. Running the installer again preserves local files and offers a confirmed upgrade for earlier shared installations.
+Installation finishes without reading input or opening a menu. Run `xmplus` as root when you are ready to configure the panel. On a new VPS the shared service stays disabled until you configure the panel. Repeating the command preserves existing installations and leaves running nodes alone.
 
 1. Apply the Custom 12 or later panel update, enable Server API and create the server records. Assign distinct listening ports on each address.
 2. Select **1 Configure panel**. Enter the HTTPS panel origin, an existing node ID to verify API access and the API key at the hidden prompt. Verification leaves the node unassigned. One VPS uses one panel. The key stays in `/etc/XMPlus/.panel.json` with mode 0600.
@@ -40,11 +40,11 @@ systemctl status XMPlus.service
 
 Option 10 downloads the latest compatible release, backs up configuration and restarts the active service. A failed restart restores the previous helper and binary. Option 11 updates host geodata for new nodes. Existing nodes retain their own files and can be updated from the panel. Option 12 creates a private configuration archive under /root. Protect this archive like the panel key.
 
-If a panel upgrade updated only the binary, rerun the shell installer to update the host helper. Run `xmplus assets` to install missing defaults on a configured VPS. See [VPS management](FLEET.md).
+If a panel upgrade updated only the binary, run the shell installer with `--upgrade` to update the host helper. This explicitly requests an unattended upgrade and restarts active nodes. Run `xmplus assets` to install missing defaults on a configured VPS. See [VPS management](FLEET.md).
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.15/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |
