@@ -238,6 +238,11 @@ func (s *setup) install() (err error) {
 			for _, n := range []string{"config.yml", "rulelist", "geoip.dat", "geosite.dat", ".geo-version", ""} {
 				os.Remove(filepath.Join(s.dir, n))
 			}
+			if shared && regular(filepath.Join(filepath.Dir(s.dir), "config.yml")) {
+				if e := syncHost(filepath.Dir(s.dir)); e != nil {
+					fmt.Fprintln(os.Stderr, "Run xmplus config-sync to refresh the host YAML.")
+				}
+			}
 		}
 	}()
 	rulePath := ""
@@ -296,7 +301,8 @@ func (s *setup) install() (err error) {
 			}
 		}
 	}
-	// JSON is a YAML subset. Never interpolate untrusted values into shell or unit directives.
+	// The supervisor and panel recovery tools require a private JSON registration.
+	// Shared workers load their editable settings from the host YAML.
 	config := map[string]any{"Log": map[string]string{"Level": "warning"}, "Nodes": []any{map[string]any{
 		"ApiConfig":        map[string]any{"ApiHost": s.base, "ApiKey": apiKey, "NodeID": s.id, "Timeout": 30, "RuleListPath": rulePath},
 		"ControllerConfig": map[string]any{"RoutingToken": route, "VLESSDecryption": secret, "EnableFallback": false, "CertConfig": cert, "IPLimit": map[string]bool{"Enable": false}},

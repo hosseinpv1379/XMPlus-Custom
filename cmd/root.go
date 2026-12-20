@@ -42,7 +42,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "Config file for XMPlus.")
 }
 
-func getConfig() *viper.Viper {
+func getConfig() (*viper.Viper, error) {
 	config := viper.New()
 
 	// Set custom path and name
@@ -57,6 +57,9 @@ func getConfig() *viper.Viper {
 		// Set ASSET Path and Config Path for XMPlus
 		os.Setenv("XRAY_LOCATION_ASSET", configPath)
 		os.Setenv("XRAY_LOCATION_CONFIG", configPath)
+		if os.Getenv("XMPLUS_SHARED") == "1" && path.Dir(configPath) == nodeHome && path.Base(cfgFile) == "config.yml" {
+			return workerConfig(configPath)
+		}
 	} else {
 		// Set default config path
 		config.SetConfigName("config")
@@ -71,7 +74,7 @@ func getConfig() *viper.Viper {
 
 	config.WatchConfig() // Watch the config
 
-	return config
+	return config, nil
 }
 
 func run() error {
@@ -84,7 +87,10 @@ func run() error {
 
 	showVersion()
 
-	config := getConfig()
+	config, err := getConfig()
+	if err != nil {
+		return err
+	}
 	managerConfig := &manager.Config{}
 	if err := config.Unmarshal(managerConfig); err != nil {
 		return fmt.Errorf("Parse config file %v failed: %s \n", cfgFile, err)

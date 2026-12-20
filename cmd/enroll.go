@@ -132,5 +132,8 @@ func enrollNode(id string) error {
 	if e = prepareAssets(); e != nil {
 		return e
 	}
+	if e = syncHost(nodeHome); e != nil {
+		return e
+	}
 	return manageLocal(panel.Origin, id, "auto", panel.Key)
 }

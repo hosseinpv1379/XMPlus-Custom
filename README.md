@@ -4,7 +4,7 @@ Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/X
 
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -15,7 +15,7 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/install.sh -o "$f"; echo "344e33afe572f6be70e1996a6eaf978f68c4adf63991ff37a93ac57ae037e17a  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/install.sh -o "$f"; echo "2d4b1d6867b1ed64b5a71ccabb95485bbb9a07fd690e3f52634b932dd44d3e54  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
@@ -27,6 +27,12 @@ Installation finishes without reading input or opening a menu. Run `xmplus` as r
 3. Open the required ports in the firewall. For file-based TLS, install certificates in `/etc/XMPlus/certs/ID.crt` and `ID.key`.
 4. Select **2 Add nodes**. Enter one ID or a list such as `12,15,18`. Each node starts independently. A failed node leaves successful additions intact.
 5. Use **3 Manage nodes** to restart or remove one worker. **4 View configuration** lists paths without displaying credentials.
+
+### Shared YAML configuration
+
+Custom 17 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and scoped keys intact. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
+
+Upgrade an existing shared VPS from menu 10. Run `xmplus config-sync` to import registered nodes without re-enrolling them. New host settings start with the bundled defaults. Review any manually customized global settings from older per-node files before switching. A foreign or invalid host YAML is never overwritten. Use the menu for adding or removing registered nodes. Only registered nodes run, each in its own worker. Private routing and VLESS settings remain managed separately.
 
 ### Manage nodes
 
@@ -46,14 +52,15 @@ If a panel upgrade updated only the binary, run the shell installer with `--upgr
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |
 | geoip.dat and geosite.dat | Packaged by GitHub Actions from [Loyalsoldier releases](https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest). The workflow checks both SHA-256 digests and tests the pair with Xray before publication. |
 | rulelist | [Default local detection rules](files/rulelist), including speed-test and torrent patterns. New nodes get independent copies. |
 | config.yml.example, dns.json, inbound.json, outbound.json, route.json | [Reference files](files). Sample credentials and routing rules remain inactive. |
-| ID/config.yml and ID/rulelist | Active node configuration and local rules. |
+| config.yml | Editable shared YAML and registered node list. |
+| ID/config.yml and ID/rulelist | Private registration state for compatibility and local rules. |
 | ID/geoip.dat and ID/geosite.dat | Initially hard-linked to the host files. Use the panel to update individual nodes. Avoid editing linked files in place. |
 
 If the initial download fails, check HTTPS access to GitHub and run the installer again. If the panel reports an existing assignment, verify the original VPS before removing it. An active or pending assignment cannot be claimed from another VPS.

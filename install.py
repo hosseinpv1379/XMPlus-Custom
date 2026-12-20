@@ -184,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.16/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -395,6 +395,8 @@ def bootstrap():
     if any(os.path.lexists(p) for p in (HOST, BIN, UNIT, SCRIPT, HOME/'.unconfigured')):
         check_host()
         return shortcut()
+    if os.path.lexists(HOME/'config.yml'):
+        raise PanelError('Existing /etc/XMPlus/config.yml. Back up the installation before switching to managed mode')
     if (any(HOME.glob('*/.shared')) or subprocess.run(
             ['systemctl','cat',UNIT.name], stdout=subprocess.DEVNULL).returncode == 0):
         raise PanelError('Existing XMPlus installation. No files replaced')
@@ -410,6 +412,9 @@ def bootstrap():
             os.replace(path, BIN)
             created.append(BIN)
             system('daemon-reload')
+            if not os.path.lexists(HOME/'config.yml'):
+                subprocess.run([str(BIN),'config-sync'],check=True)
+                created.append(HOME/'config.yml')
             return shortcut()
         except BaseException:
             for target in reversed(created):
@@ -472,6 +477,7 @@ def update(release=None):
         try:
             write(SCRIPT,helper)
             os.replace(candidate,BIN)
+            subprocess.run([str(BIN),'config-sync'],check=True)
             if active:
                 system('restart',UNIT.name)
                 deadline = time.monotonic()+180
@@ -661,6 +667,8 @@ def manage(base, node, mode, token, root=Path('/')):
                             shutil.move(str(backup),str(directory))
                         worker('start',node)
                         raise
+                    if subprocess.run([str(BIN),'config-sync']).returncode:
+                        print('Run xmplus config-sync to refresh the host YAML.')
                     print('Node removed. Private backup:',backup)
                     return
                 return remove(base, node, api['ApiKey'], unit, directory, binary, root)

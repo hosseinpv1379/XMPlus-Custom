@@ -1,4 +1,4 @@
-# Shared VPS service (Custom 16)
+# Shared VPS service (Custom 17)
 
 Use the [GitHub installer](README.md) for a new VPS.
 

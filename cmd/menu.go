@@ -187,7 +187,10 @@ func menuAction(choice string, nodes []localNode, ask func(string) string) error
 			if action == "1" {
 				return manageLocal(n.origin, id, "restart", "")
 			}
-			return manageLocal(n.origin, id, "remove", "")
+			if err := manageLocal(n.origin, id, "remove", ""); err != nil {
+				return err
+			}
+			return syncHost(nodeHome)
 		}
 		return errors.New("unknown local node")
 	case "4":

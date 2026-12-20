@@ -203,6 +203,8 @@ func (s *setup) detach() error {
 		if _, e = s.post("remove", map[string]string{"api": a.ApiKey}); e != nil {
 			os.Rename(s.dir+suffix, s.dir)
 			worker("start", s.id)
+		} else if err := syncHost(filepath.Dir(s.dir)); err != nil {
+			fmt.Fprintln(os.Stderr, "Node removed. Run xmplus config-sync to refresh the host YAML.")
 		}
 		return e
 	}

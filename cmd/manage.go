@@ -85,9 +85,14 @@ func maintenance(action string) error {
 
 func showConfiguration(nodes []localNode) {
 	fmt.Println("Panel:", panelStatus())
-	fmt.Println("Host directory:", nodeHome)
+	fmt.Println("Configuration:", nodeHome+"/config.yml")
+	fmt.Println("Edit the YAML as root. Restart affected nodes to apply changes.")
 	for _, n := range nodes {
-		fmt.Printf("Node %d   %s   %s/%d/config.yml\n", n.id, n.state, nodeHome, n.id)
+		if n.shared {
+			fmt.Printf("Node %d   %s   Nodes > ApiConfig > NodeID %d\n", n.id, n.state, n.id)
+		} else {
+			fmt.Printf("Node %d   %s   %s/%d/config.yml\n", n.id, n.state, nodeHome, n.id)
+		}
 	}
 	fmt.Println("Credentials hidden. Configure protocols and listening ports in the panel.")
 }
