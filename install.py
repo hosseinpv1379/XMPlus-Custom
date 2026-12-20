@@ -184,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.22/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -224,7 +224,7 @@ def download(temp, release=RELEASE):
     package = temp/'release.zip'
     curl = ['curl', '-qfsSL', '--proto', '=https', '--proto-redir', '=https',
             '--retry', '3', '--connect-timeout', '20', '--max-time', '600']
-    print('Downloading the complete XMPlus release...')
+    print('Downloading XMPlus '+release.split('/')[-2]+'...')
     subprocess.run(curl+[release, '-o', str(package)], check=True)
     checksums = subprocess.check_output(curl+[release.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
     return unpack_release(package, checksums, temp)
