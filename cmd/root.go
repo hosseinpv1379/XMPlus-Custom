@@ -73,10 +73,10 @@ func getConfig() (*viper.Viper, error) {
 		log.Panicf("Config file error: %s \n", err)
 	}
 
-	// A managed host file is never a standalone legacy query-key configuration.
-	used, _ := filepath.Abs(config.ConfigFileUsed())
-	if used == nodeHome+"/config.yml" && regular(nodeHome+"/.panel.json") {
-		return nil, fmt.Errorf("start the managed service through xmplus")
+	// Do not send a managed panel key through the legacy query-key client
+	// if the YAML was copied or its private registration is missing.
+	if data, err := os.ReadFile(config.ConfigFileUsed()); err != nil || strings.HasPrefix(string(data), configHeader) {
+		return nil, badHostConfig
 	}
 	config.WatchConfig() // Watch the config
 
@@ -93,6 +93,18 @@ func run() error {
 
 	showVersion()
 
+	name := cfgFile
+	if name == "" {
+		name = "config.yml"
+	}
+	if abs, err := filepath.Abs(name); err == nil && abs == nodeHome+"/config.yml" {
+		if _, err := os.Lstat(nodeHome + "/.panel.json"); !os.IsNotExist(err) {
+			if !regular(abs) {
+				return badHostConfig
+			}
+			return runHost(nodeHome)
+		}
+	}
 	config, err := getConfig()
 	if err != nil {
 		return err

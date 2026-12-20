@@ -66,6 +66,7 @@ func notifyReady() error {
 
 type setup struct {
 	base, token, dir, units, executable, binDir string
+	shared                                      bool
 	id                                          int
 	client                                      *http.Client
 	ctl                                         func(...string) error
@@ -210,7 +211,7 @@ func (s *setup) install() (err error) {
 			}
 		}
 	}()
-	shared := os.Getenv("XMPLUS_SHARED") == "1"
+	shared := s.shared || os.Getenv("XMPLUS_SHARED") == "1"
 	if _, e := os.Lstat(unit); !os.IsNotExist(e) || s.ctl("cat", service) == nil {
 		reason = "already_exists"
 		return errors.New("service already exists, no changes made")
@@ -404,8 +405,4 @@ func (t ticket) installKeys() (string, string, error) {
 		return "", "", invalid
 	}
 	return t.Decryption, t.Public, nil
-}
-
-func worker(action string, id int) error {
-	return exec.Command("/usr/bin/python3", "-I", "/etc/XMPlus/host.py", "worker", action, fmt.Sprint(id)).Run()
 }

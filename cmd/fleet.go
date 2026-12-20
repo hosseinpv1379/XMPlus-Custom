@@ -157,7 +157,7 @@ func (s *setup) detach() error {
 	if e != nil || !d.IsDir() || d.Mode().Perm()&0077 != 0 {
 		return bad
 	}
-	shared := os.Getenv("XMPLUS_SHARED") == "1"
+	shared := s.shared || os.Getenv("XMPLUS_SHARED") == "1"
 	paths := []string{unit, binary, cfg}
 	if shared {
 		paths = []string{cfg, filepath.Join(s.dir, ".shared")}

@@ -184,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -263,7 +263,7 @@ Wants=network-online.target
 Type=notify
 TimeoutStartSec=180
 WorkingDirectory=/etc/XMPlus
-ExecStart=/usr/bin/python3 -I /etc/XMPlus/host.py serve
+ExecStart=/usr/local/bin/xmplus -c /etc/XMPlus/config.yml
 Restart=always
 RestartSec=3
 UMask=0077
@@ -275,6 +275,9 @@ WantedBy=multi-user.target
 """
 
 
+LEGACY_SERVICE = SERVICE.replace('ExecStart=/usr/local/bin/xmplus -c /etc/XMPlus/config.yml', 'ExecStart=/usr/bin/python3 -I /etc/XMPlus/host.py serve')
+
+
 def clear(path):
     try:
         path.unlink()
@@ -283,81 +286,7 @@ def clear(path):
 
 
 def worker(action, node):
-    folder = HOME/str(node)
-    enabled = folder/'.shared'
-    if action == 'restart':
-        worker('stop', node)
-        action = 'start'
-    if action == 'stop':
-        clear(enabled)
-    elif action == 'start':
-        enabled.touch()
-    elif action == 'enable':
-        return
-    elif action != 'is-active':
-        raise PanelError('Unknown worker operation')
-    for _ in range(900):
-        if action == 'stop':
-            if not (folder/'.running').exists():
-                return
-        elif (folder/'.ready').exists() and (folder/'.running').exists():
-            return
-        time.sleep(.2)
-    raise PanelError('Worker timeout. Check journalctl -u XMPlus')
-
-
-def serve():
-    panel = json.loads(HOST.read_bytes())
-    notify = os.environ.pop('NOTIFY_SOCKET', '')
-    children = {}
-    retry = {}
-    for folder in HOME.iterdir():
-        if folder.name.isdecimal() and folder.is_dir() and not folder.is_symlink():
-            clear(folder/'.running')
-            clear(folder/'.ready')
-    while True:
-        for folder, child in list(children.items()):
-            if child.poll() is None and (folder/'.shared').exists():
-                continue
-            if child.poll() is None:
-                child.terminate()
-                try:
-                    child.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
-            clear(folder/'.ready')
-            clear(folder/'.running')
-            del children[folder]
-            retry[folder] = time.monotonic()+3
-        for marker in HOME.glob('*/.shared'):
-            folder = marker.parent
-            if (not re.fullmatch('[1-9][0-9]*', folder.name) or folder.is_symlink()
-                    or folder in children or retry.get(folder, 0) > time.monotonic()):
-                continue
-            cfg = folder/'config.yml'
-            try:
-                entry, = json.loads(cfg.read_bytes())['Nodes']
-                api = entry['ApiConfig']
-                if api['ApiHost'] != panel['origin'] or str(api['NodeID']) != folder.name:
-                    raise ValueError()
-                (folder/'.running').touch()
-                if not marker.exists():
-                    clear(folder/'.running')
-                    continue
-                children[folder] = subprocess.Popen([str(BIN), '--config', str(cfg)], cwd=folder,
-                    env=dict(os.environ, XMPLUS_SHARED='1', XMPLUS_ORIGIN=panel['origin'], XMPLUS_PANEL_KEY=panel['key']))
-            except (OSError, ValueError, KeyError, TypeError):
-                clear(folder/'.running')
-                retry[folder] = time.monotonic()+15
-                print('Cannot start node', folder.name, file=sys.stderr)
-        if notify and (not any(m.parent.name.isdecimal() for m in HOME.glob('*/.shared')) or
-                       any((d/'.ready').exists() for d in children)):
-            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
-                sock.connect(('\0'+notify[1:]) if notify.startswith('@') else notify)
-                sock.sendall(b'READY=1')
-            notify = ''
-        time.sleep(.3)
+    subprocess.run([str(BIN), 'worker', action, str(node)], check=True, timeout=380)
 
 
 def system(*args):
@@ -368,7 +297,8 @@ def check_host():
     for path in (HOME, HOST, SCRIPT, BIN, UNIT):
         if path.is_symlink():
             raise PanelError('Linked installation path: '+str(path))
-    if not (BIN.is_file() and SCRIPT.is_file() and UNIT.is_file() and UNIT.read_text()==SERVICE):
+    if not (BIN.is_file() and UNIT.is_file() and
+            (UNIT.read_text()==SERVICE or (UNIT.read_text()==LEGACY_SERVICE and SCRIPT.is_file()))):
         raise PanelError('Unrecognized installation. No files replaced')
     if HOST.exists() and (not HOST.is_file() or HOST.stat().st_mode & 0o077):
         raise PanelError('Panel settings must be a private file with mode 0600')
@@ -381,7 +311,7 @@ def shortcut():
     if not os.path.lexists(link):
         link.symlink_to(BIN)
     elif not link.is_symlink() or os.readlink(link)!=str(BIN):
-        return str(BIN)+' menu'
+        raise PanelError('Another program owns /usr/local/bin/xmplus. No files replaced')
     return 'xmplus'
 
 
@@ -392,6 +322,9 @@ def bootstrap():
     if HOME.stat().st_uid!=os.geteuid() or HOME.stat().st_mode & 0o022:
         raise PanelError('XMPlus directory must be owned by root and not writable by others')
     BIN.parent.mkdir(parents=True, exist_ok=True)
+    link = BIN.with_name('xmplus')
+    if os.path.lexists(link) and (not link.is_symlink() or os.readlink(link)!=str(BIN)):
+        raise PanelError('Another program owns /usr/local/bin/xmplus. No files replaced')
     if any(os.path.lexists(p) for p in (HOST, BIN, UNIT, SCRIPT, HOME/'.unconfigured')):
         check_host()
         return shortcut()
@@ -405,7 +338,7 @@ def bootstrap():
         created = []
         try:
             install_assets(Path(temp), HOME, created)
-            for target, content in [(SCRIPT, Path(__file__).read_bytes()), (UNIT, SERVICE.encode()),
+            for target, content in [(UNIT, SERVICE.encode()),
                                     (HOME/'.unconfigured', b'')]:
                 write(target, content)
                 created.append(target)
@@ -423,8 +356,9 @@ def bootstrap():
 
 
 def install_host(upgrade=False):
+    existing = UNIT.exists()
     command = bootstrap()
-    if SCRIPT.read_bytes()!=Path(__file__).read_bytes():
+    if existing:
         if upgrade:
             with (HOME/'.fleet.lock').open('a') as fleet:
                 fcntl.flock(fleet,fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -467,11 +401,12 @@ def update(release=None):
             helper = archive.read('install.py')
         if release.encode() not in helper:
             raise PanelError('Incorrect installer version')
-        compile(helper,'host.py','exec')
+        compile(helper,'install.py','exec')
         active = subprocess.run(['systemctl','is-active','--quiet',UNIT.name]).returncode==0
         ready = [p for p in HOME.glob('*/.ready') if p.parent.name.isdecimal()]
         backup()
-        previous = SCRIPT.read_bytes()
+        previous_unit = UNIT.read_bytes()
+        legacy = previous_unit == LEGACY_SERVICE.encode()
         config = HOME/'config.yml'
         if config.is_symlink():
             raise PanelError('Linked host configuration')
@@ -479,8 +414,10 @@ def update(release=None):
         original = Path(temp)/'previous'
         os.link(BIN,original)
         try:
-            write(SCRIPT,helper)
             os.replace(candidate,BIN)
+            if legacy:
+                write(UNIT,SERVICE.encode())
+                system('daemon-reload')
             subprocess.run([str(BIN),'config-sync'],check=True)
             if active:
                 system('restart',UNIT.name)
@@ -489,10 +426,16 @@ def update(release=None):
                     if time.monotonic()>deadline:
                         raise PanelError('Worker startup timed out')
                     time.sleep(1)
+            if legacy:
+                clear(SCRIPT)
         except BaseException:
             os.replace(original,BIN)
-            write(SCRIPT,previous)
-            if previous_yaml is not None and config.read_bytes()!=previous_yaml:
+            if legacy:
+                write(UNIT,previous_unit)
+                system('daemon-reload')
+            if previous_yaml is None:
+                clear(config)
+            elif not config.exists() or config.read_bytes()!=previous_yaml:
                 write(config,previous_yaml)
             if active:
                 system('restart',UNIT.name)
@@ -637,7 +580,7 @@ def manage(base, node, mode, token, root=Path('/')):
         lines = unit.read_text().splitlines()
         expected = f'ExecStart=/usr/local/bin/XMPlus-{node} --config /etc/XMPlus/{node}/config.yml'
         if shared:
-            expected = 'ExecStart=/usr/bin/python3 -I /etc/XMPlus/host.py serve'
+            expected = 'ExecStart=/usr/local/bin/xmplus -c /etc/XMPlus/config.yml'
         if [line for line in lines if line.startswith('ExecStart=')] != [expected]:
             raise PanelError('Unexpected systemd unit')
         entry, = json.loads(cfg.read_bytes())['Nodes']
@@ -707,8 +650,9 @@ if __name__ == '__main__':
                 check_host()
                 {'configure':configure, 'backup':backup, 'update':update}[sys.argv[1]]()
             sys.exit(0)
-        if sys.argv[1] == 'serve':
-            serve()
+        # Older menu updaters replace their own script before restarting the old unit.
+        if sys.argv[1:] == ['serve'] and Path(__file__)==SCRIPT:
+            os.execv(str(BIN), [str(BIN), '-c', str(HOME/'config.yml')])
         if sys.argv[1] == 'worker':
             worker(sys.argv[2],int(sys.argv[3]))
             sys.exit(0)

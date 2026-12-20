@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,14 @@ func regular(path string) bool {
 }
 
 func serviceActive() bool {
+	// Foreground supervisors serve the same management operations as systemd.
+	if f, err := os.Open(nodeHome + "/.supervisor.lock"); err == nil {
+		busy := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) == syscall.EWOULDBLOCK
+		f.Close()
+		if busy {
+			return true
+		}
+	}
 	return exec.Command("systemctl", "is-active", "--quiet", "XMPlus.service").Run() == nil
 }
 
@@ -138,30 +147,49 @@ func manageLocal(origin, id, mode, panelKey string) error {
 	if (mode == "restart" || mode == "remove") && !serviceActive() {
 		return errors.New("start the shared service first")
 	}
-	if mode == "restart" {
-		return localCommand("/usr/bin/python3", "-I", nodeHome+"/host.py", "worker", "restart", id)
+	s, err := panelSetup(origin, id)
+	if err != nil {
+		return err
 	}
-	token := ""
-	if mode == "auto" {
-		s, err := panelSetup(origin, id)
+	s.shared = true
+	switch mode {
+	case "restart":
+		return worker("restart", s.id)
+	case "auto":
+		if !serviceActive() {
+			if err := systemctl("enable", "--now", "XMPlus.service"); err != nil {
+				return err
+			}
+		}
+		s.token, err = s.enrollment(panelKey)
 		if err != nil {
 			return err
 		}
-		token, err = s.enrollment(panelKey)
+		return s.install()
+	case "remove":
+		lock, err := os.OpenFile(filepath.Join(s.dir, ".apply.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 		if err != nil {
 			return err
 		}
+		defer lock.Close()
+		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return err
+		}
+		node, err := registration(s.dir)
+		if err != nil {
+			return err
+		}
+		key := node["ApiConfig"].(map[string]any)["ApiKey"].(string)
+		s.token = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+		return s.detach()
 	}
-	c := exec.Command("/usr/bin/python3", "-I", nodeHome+"/host.py", origin, id, mode)
-	c.Stdin = strings.NewReader(token + "\n")
-	c.Stdout, c.Stderr = os.Stdout, os.Stderr
-	return c.Run()
+	return errors.New("unknown node operation")
 }
 
 func menuAction(choice string, nodes []localNode, ask func(string) string) error {
 	switch choice {
 	case "1":
-		return maintenance("configure")
+		return maintenance("configure", ask)
 	case "2":
 		ids := ask("Unassigned node IDs (comma or space separated): ")
 		if ask("Add these nodes to this VPS? [y/N] ") != "y" {
@@ -186,6 +214,9 @@ func menuAction(choice string, nodes []localNode, ask func(string) string) error
 			}
 			if action == "1" {
 				return manageLocal(n.origin, id, "restart", "")
+			}
+			if ask("Enter the node ID again to confirm removal: ") != id {
+				return errors.New("removal cancelled")
 			}
 			if err := manageLocal(n.origin, id, "remove", ""); err != nil {
 				return err
@@ -213,14 +244,14 @@ func menuAction(choice string, nodes []localNode, ask func(string) string) error
 		if ask("Update backend and restart active nodes? [y/N] ") != "y" {
 			return nil
 		}
-		if err := maintenance("update"); err != nil {
+		if err := maintenance("update", ask); err != nil {
 			return err
 		}
 		return syscall.Exec(sharedBinary, []string{sharedBinary, "menu"}, os.Environ())
 	case "11":
-		return maintenance("geo")
+		return maintenance("geo", ask)
 	case "12":
-		return maintenance("backup")
+		return maintenance("backup", ask)
 	case "13":
 		tool := ask("1 X25519   2 VLESS keys   3 WARP   4 Help   0 Back: ")
 		if tool == "0" {

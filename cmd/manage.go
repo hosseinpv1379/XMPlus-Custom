@@ -54,7 +54,10 @@ func panelStatus() string {
 	return panel.Origin
 }
 
-func maintenance(action string) error {
+func maintenance(action string, ask func(string) string) error {
+	if action == "update" {
+		return upgradeHost()
+	}
 	lock, e := os.OpenFile(nodeHome+"/.fleet.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
 		return e
@@ -70,12 +73,13 @@ func maintenance(action string) error {
 		fmt.Println("Host GeoIP and GeoSite updated. Existing nodes keep their own data. Use the panel to update live nodes.")
 		return nil
 	}
-	helper := nodeHome + "/host.py"
-	data, err := os.ReadFile(helper)
-	if err != nil || !strings.Contains(string(data), "def bootstrap()") {
-		return errors.New("run the latest GitHub installer to upgrade the host helper")
+	if action == "configure" {
+		return configurePanel(ask)
 	}
-	return localCommand("/usr/bin/python3", "-I", helper, action)
+	if action == "backup" {
+		return backupHost()
+	}
+	return errors.New("unknown maintenance action")
 }
 
 func showConfiguration(nodes []localNode) {

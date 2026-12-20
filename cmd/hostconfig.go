@@ -170,12 +170,16 @@ func writeHost(path string, root *yaml.Node) error {
 	if _, err := parseHost(buf.Bytes()); err != nil {
 		return err
 	}
+	return writePrivate(path, buf.Bytes())
+}
+
+func writePrivate(path string, data []byte) error {
 	tmp, e := os.CreateTemp(filepath.Dir(path), ".config-*")
 	if e != nil {
 		return e
 	}
 	defer os.Remove(tmp.Name())
-	_, e = tmp.Write(buf.Bytes())
+	_, e = tmp.Write(data)
 	if e == nil {
 		e = tmp.Sync()
 	}

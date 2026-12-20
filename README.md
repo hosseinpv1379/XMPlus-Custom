@@ -4,7 +4,7 @@ Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/X
 
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -15,7 +15,7 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/install.sh -o "$f"; echo "fa70db78fb8ca13c9fcb123dd6b208ab17fa714c12f1769253501e03c3bcfdce  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.sh -o "$f"; echo "26bac033fa8d3c5a5a32f75a6919b8468f68cf35e50ff94bf95d02e77f11066a  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
@@ -28,11 +28,30 @@ Installation finishes without reading input or opening a menu. Run `xmplus` as r
 4. Select **2 Add nodes**. Enter one ID or a list such as `12,15,18`. Each node starts independently. A failed node leaves successful additions intact.
 5. Use **3 Manage nodes** to restart or remove one worker. **4 View configuration** lists paths without displaying credentials.
 
+### Foreground mode and service migration
+
+On a configured VPS, upgrade the service as root. The installer backs up the old configuration, migrates the recognized Python unit and removes the old host.py after a successful upgrade. Python is used for installation and upgrades. Node supervision and local node management run in Go.
+
+```bash
+bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.sh) --upgrade
+systemctl cat XMPlus.service
+```
+
+The service runs `/usr/local/bin/xmplus -c /etc/XMPlus/config.yml`. To run it interactively, stop the service first. This interrupts active connections.
+
+```bash
+systemctl stop XMPlus.service
+cd /etc/XMPlus
+xmplus -c config.yml
+```
+
+Press Ctrl+C to stop the foreground process. Run `systemctl start XMPlus.service` to resume automatic management. A host lock prevents duplicate supervisors.
+
 ### Shared YAML configuration
 
-Custom 18 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and synchronized API keys intact. Use option 1 to change the panel key for all workers. The shared Server API client sends the key in the X-XM-Panel-Key header. Per-node management tokens stay in private registration files for fleet operations and key synchronization. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
+Custom 19 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and synchronized API keys intact. Use option 1 to change the panel key for all workers. The shared Server API client sends the key in the X-XM-Panel-Key header. Per-node management tokens stay in private registration files for fleet operations and key synchronization. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
 
-Upgrade an existing shared VPS from menu 10. Run `xmplus config-sync` to import registered nodes without re-enrolling them. New host settings start with the bundled defaults. Review any manually customized global settings from older per-node files before switching. A foreign or invalid host YAML is never overwritten. Use the menu for adding or removing registered nodes. Only registered nodes run, each in its own worker. Private routing and VLESS settings remain managed separately.
+Use the shell installer with `--upgrade` when migrating from Custom 18 or earlier. Run `xmplus config-sync` to import registered nodes without re-enrolling them. New host settings start with the bundled defaults. Review any manually customized global settings from older per-node files before switching. A foreign or invalid host YAML is never overwritten. Use the menu for adding or removing registered nodes. Only registered nodes run, each in its own worker. Private routing and VLESS settings remain managed separately.
 
 ### Manage nodes
 
@@ -46,13 +65,13 @@ xmplus add 12,15,18
 systemctl status XMPlus.service
 ```
 
-Option 10 downloads the latest compatible release, backs up configuration and restarts the active service. A failed restart restores the previous helper and binary. Option 11 updates host geodata for new nodes. Existing nodes retain their own files and can be updated from the panel. Option 12 creates a private configuration archive under /root. Protect this archive like the panel key.
+Option 10 downloads the latest compatible release, backs up configuration and restarts the active service. A failed restart restores the previous service unit and binary. Option 11 updates host geodata for new nodes. Existing nodes retain their own files and can be updated from the panel. Option 12 creates a private configuration archive under /root. Protect this archive like the panel key.
 
-If a panel upgrade updated only the binary, run the shell installer with `--upgrade` to update the host helper. This explicitly requests an unattended upgrade and restarts active nodes. Run `xmplus assets` to install missing defaults on a configured VPS. See [VPS management](FLEET.md).
+If a panel upgrade updated only the binary, run the shell installer with `--upgrade` to migrate the service unit. This explicitly requests an unattended upgrade and restarts active nodes. Run `xmplus assets` to install missing defaults on a configured VPS. See [VPS management](FLEET.md).
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |

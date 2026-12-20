@@ -54,6 +54,8 @@ class Manager(unittest.TestCase):
                 patch.object(i,'update') as upgrade, patch('builtins.print') as output:
             i.install_host()
             output.assert_called_with('XMPlus is installed. Run xmplus to manage your nodes.')
+            self.assertFalse(i.SCRIPT.exists())
+            i.UNIT.write_text(i.LEGACY_SERVICE)
             i.SCRIPT.write_text('earlier release')
             i.install_host()
             self.assertEqual(i.SCRIPT.read_text(),'earlier release')
@@ -108,13 +110,34 @@ class Manager(unittest.TestCase):
         i.bootstrap()
         self.setup_panel()
         i.BIN.write_bytes(b'previous')
+        i.UNIT.write_text(i.LEGACY_SERVICE)
+        i.SCRIPT.write_bytes(b'old supervisor')
         original = i.SCRIPT.read_bytes()
-        self.system.side_effect = [RuntimeError(),None]
+        self.system.side_effect = [None,RuntimeError(),None,None]
         with patch.object(i,'backup'), patch.object(subprocess,'check_output',
-                return_value=b'XMPlus v1.4.0-custom.18+xray'), self.assertRaises(RuntimeError):
+                return_value=b'XMPlus v1.4.0-custom.19+xray'), self.assertRaises(RuntimeError):
             i.update(i.RELEASE)
         self.assertEqual(i.BIN.read_bytes(),b'previous')
         self.assertEqual(i.SCRIPT.read_bytes(),original)
+        self.assertEqual(i.UNIT.read_text(),i.LEGACY_SERVICE)
+
+    def test_native_migration(self):
+        i.bootstrap()
+        self.setup_panel()
+        self.assertFalse(i.SCRIPT.exists())
+        self.assertIn("ExecStart=/usr/local/bin/xmplus -c /etc/XMPlus/config.yml", i.UNIT.read_text())
+        i.UNIT.write_text(i.LEGACY_SERVICE)
+        i.SCRIPT.write_bytes(b'old supervisor')
+        cfg = i.HOME/'config.yml'
+        cfg.write_bytes(b'private YAML')
+        with patch.object(i,'backup'), patch.object(subprocess,'check_output',
+                side_effect=[b'XMPlus v1.4.0-custom.18+xray', b'XMPlus v1.4.0-custom.19+xray']):
+            i.install_host(upgrade=True)
+        self.assertFalse(i.SCRIPT.exists())
+        self.assertEqual(i.UNIT.read_text(),i.SERVICE)
+        self.assertEqual(cfg.read_bytes(),b'private YAML')
+        self.system.assert_has_calls([call('daemon-reload'),call('restart',i.UNIT.name)])
+        i.check_host()
 
     def test_failed_install(self):
         self.system.side_effect = RuntimeError()
