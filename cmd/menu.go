@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-
 	"sort"
 	"strconv"
 	"strings"
@@ -155,47 +154,76 @@ func manageLocal(origin, id, mode, panelKey string) error {
 func menuAction(choice string, nodes []localNode, ask func(string) string) error {
 	switch choice {
 	case "1":
-		id := ask("Unassigned panel node ID: ")
-		if ask("Add this node to the current VPS? [y/N] ") != "y" {
+		return maintenance("configure")
+	case "2":
+		ids := ask("Unassigned node IDs (comma or space separated): ")
+		if ask("Add these nodes to this VPS? [y/N] ") != "y" {
 			return nil
 		}
-		return enrollNode(id)
-	case "2", "3":
+		return addNodes([]string{ids}, enrollNode)
+	case "3":
+		action := ask("1 Restart node   2 Remove from VPS   0 Back: ")
+		if action == "0" {
+			return nil
+		}
+		if action != "1" && action != "2" {
+			return errors.New("unknown action")
+		}
 		id := ask("Node ID: ")
 		for _, n := range nodes {
 			if strconv.Itoa(n.id) != id {
 				continue
 			}
 			if !n.shared {
-				return errors.New("select a valid shared node; migrate legacy nodes from the panel first")
+				return errors.New("select a managed node")
 			}
-			if choice == "3" {
+			if action == "1" {
 				return manageLocal(n.origin, id, "restart", "")
 			}
-			// The installed helper requires typing the ID again and backs up the config.
 			return manageLocal(n.origin, id, "remove", "")
 		}
 		return errors.New("unknown local node")
-	case "4", "5", "6":
-		op := map[string]string{"4": "start", "5": "stop", "6": "restart"}[choice]
-		if choice != "4" && ask(op+" ALL nodes? [y/N] ") != "y" {
+	case "4":
+		showConfiguration(nodes)
+		return nil
+	case "5", "6", "7":
+		op := map[string]string{"5": "start", "6": "stop", "7": "restart"}[choice]
+		if op != "stop" && !regular(nodeHome+"/.panel.json") {
+			return errors.New("configure the panel first")
+		}
+		if op != "start" && ask(op+" ALL nodes? [y/N] ") != "y" {
 			return nil
 		}
 		return localCommand("systemctl", op, "XMPlus.service")
-	case "7":
-		return localCommand("systemctl", "--no-pager", "status", "XMPlus.service")
 	case "8":
+		return localCommand("systemctl", "--no-pager", "status", "XMPlus.service")
+	case "9":
 		return localCommand("journalctl", "--no-pager", "-u", "XMPlus.service", "-n", "50")
-	case "9", "10", "11", "12":
-		exe, e := os.Executable()
-		if e != nil {
-			return e
-		}
-		sub := map[string]string{"9": "x25519", "10": "vlessenc", "11": "warp", "12": "--help"}[choice]
-		if choice == "11" && ask("Register a new WARP account? [y/N] ") != "y" {
+	case "10":
+		if ask("Update backend and restart active nodes? [y/N] ") != "y" {
 			return nil
 		}
-		return localCommand(exe, sub)
+		if err := maintenance("update"); err != nil {
+			return err
+		}
+		return syscall.Exec(sharedBinary, []string{sharedBinary, "menu"}, os.Environ())
+	case "11":
+		return maintenance("geo")
+	case "12":
+		return maintenance("backup")
+	case "13":
+		tool := ask("1 X25519   2 VLESS keys   3 WARP   4 Help   0 Back: ")
+		if tool == "0" {
+			return nil
+		}
+		sub := map[string]string{"1": "x25519", "2": "vlessenc", "3": "warp", "4": "--help"}[tool]
+		if sub == "" {
+			return errors.New("unknown tool")
+		}
+		if sub == "warp" && ask("Register a new WARP account? [y/N] ") != "y" {
+			return nil
+		}
+		return localCommand(sharedBinary, sub)
 	case "r":
 		return nil
 	default:
@@ -221,20 +249,33 @@ func terminalMenu() error {
 		return strings.TrimSpace(scan.Text())
 	}
 	for {
+		fmt.Println("\nXMPlus Custom Manager")
 		showVersion()
 		nodes, e := showNodes(nodeHome, os.Stdout)
 		if e != nil {
 			return e
 		}
+		ready := 0
+		for _, n := range nodes {
+			if n.state == "Ready" {
+				ready++
+			}
+		}
+		state := "Inactive"
+		if serviceActive() {
+			state = "Running"
+		}
+		fmt.Printf("\nService: %s    Nodes: %d ready / %d total\nPanel: %s\n", state, ready, len(nodes), panelStatus())
 		fmt.Println(`
-Nodes                         Shared service
- 1  Add node                   4  Start all
- 2  Remove node from VPS       5  Stop all
- 3  Restart one node           6  Restart all
-                               7  Service status
-Tools                          8  Recent logs
- 9  Generate X25519 keys      11  Create WARP account
-10  Generate VLESS keys       12  Command help
+Configuration                 Service
+ 1  Configure panel            5  Start service
+ 2  Add nodes                  6  Stop service
+ 3  Manage nodes               7  Restart service
+ 4  View configuration         8  Service status
+                               9  Recent logs
+Maintenance
+10  Update backend            12  Backup configuration
+11  Update host GeoIP/GeoSite 13  Advanced tools
 
  r  Refresh                    0  Exit`)
 		choice := ask("Select: ")

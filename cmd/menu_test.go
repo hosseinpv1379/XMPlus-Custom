@@ -48,7 +48,12 @@ func TestMenuInventory(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 	for _, id := range []string{"3", "4", "8", "../2", "99"} {
-		if menuAction("2", nodes, func(string) string { return id }) == nil {
+		if menuAction("3", nodes, func(prompt string) string {
+			if prompt == "Node ID: " {
+				return id
+			}
+			return "2"
+		}) == nil {
 			t.Fatal("unexpected removal", id)
 		}
 	}
@@ -71,5 +76,25 @@ func TestMenuLink(t *testing.T) {
 	data, err := os.ReadFile(file)
 	if err != nil || string(data) != "existing" {
 		t.Fatal("lost file")
+	}
+}
+
+func TestBatchAdd(t *testing.T) {
+	var attempted []string
+	add := func(id string) error {
+		attempted = append(attempted, id)
+		if id == "13" {
+			return fmt.Errorf("busy")
+		}
+		return nil
+	}
+	if addNodes([]string{"12,13,12", "0 01 ../9 2147483648 18"}, add) == nil || strings.Join(attempted, ",") != "12,13,18" {
+		t.Fatal(attempted)
+	}
+	if addNodes([]string{" , "}, add) == nil {
+		t.Fatal("empty list accepted")
+	}
+	if addNodes([]string{"19, 20"}, add) != nil {
+		t.Fatal("valid list rejected")
 	}
 }

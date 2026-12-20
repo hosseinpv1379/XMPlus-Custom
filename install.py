@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import tarfile
 import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -183,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.13/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.14/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -218,14 +219,14 @@ def unpack_release(package, checksums, temp):
     return path
 
 
-def download(temp):
+def download(temp, release=RELEASE):
     temp = Path(temp)
     package = temp/'release.zip'
     curl = ['curl', '-qfsSL', '--proto', '=https', '--proto-redir', '=https',
             '--retry', '3', '--connect-timeout', '20', '--max-time', '600']
     print('Downloading the complete XMPlus release...')
-    subprocess.run(curl+[RELEASE, '-o', str(package)], check=True)
-    checksums = subprocess.check_output(curl+[RELEASE.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
+    subprocess.run(curl+[release, '-o', str(package)], check=True)
+    checksums = subprocess.check_output(curl+[release.rsplit('/',1)[0]+'/SHA256SUMS']).decode()
     return unpack_release(package, checksums, temp)
 
 
@@ -363,41 +364,168 @@ def system(*args):
     subprocess.run(['systemctl', *args], check=True, timeout=220)
 
 
-def prepare(base, node):
+def check_host():
+    for path in (HOME, HOST, SCRIPT, BIN, UNIT):
+        if path.is_symlink():
+            raise PanelError('Linked installation path: '+str(path))
+    if not (BIN.is_file() and SCRIPT.is_file() and UNIT.is_file() and UNIT.read_text()==SERVICE):
+        raise PanelError('Unrecognized installation. No files replaced')
+    if HOST.exists() and (not HOST.is_file() or HOST.stat().st_mode & 0o077):
+        raise PanelError('Panel settings must be a private file with mode 0600')
+    if not HOST.exists() and (not (HOME/'.unconfigured').is_file() or any(HOME.glob('*/.shared'))):
+        raise PanelError('Missing panel settings on an existing host. Restore the private backup')
+
+
+def shortcut():
+    link = BIN.with_name('xmplus')
+    if not os.path.lexists(link):
+        link.symlink_to(BIN)
+    elif not link.is_symlink() or os.readlink(link)!=str(BIN):
+        print('Existing xmplus command preserved. Run /usr/local/bin/XMPlus menu.')
+
+
+def bootstrap():
+    if HOME.is_symlink():
+        raise PanelError('Invalid installation directory')
     HOME.mkdir(mode=0o700, exist_ok=True)
+    if HOME.stat().st_uid!=os.geteuid() or HOME.stat().st_mode & 0o022:
+        raise PanelError('XMPlus directory must be owned by root and not writable by others')
     BIN.parent.mkdir(parents=True, exist_ok=True)
-    if any(p.is_symlink() for p in (HOME, HOST, SCRIPT, BIN, UNIT)):
-        raise PanelError('Linked host installation')
-    if HOST.exists():
-        if json.loads(HOST.read_bytes())['origin'] != base or UNIT.read_text() != SERVICE:
-            raise PanelError('Shared installation belongs to another panel or service')
-    else:
-        if any(p.exists() for p in (BIN, UNIT, SCRIPT)) or subprocess.run(
-                ['systemctl','cat',UNIT.name], stdout=subprocess.DEVNULL).returncode == 0:
-            raise PanelError('Existing XMPlus installation. No files replaced')
-        key = getpass.getpass('Panel API key: ').strip()
-        if not re.fullmatch('[!-~]+', key):
-            raise PanelError('Invalid API key')
-        probe = subprocess.run(['curl','-qfsS','--proto','=https','--max-time','20','--header','@-',
-                                base+'/api/server/'+str(node)],input=('X-XM-Panel-Key: '+key+'\n').encode(),
-                               stdout=subprocess.PIPE)
-        if probe.returncode or not isinstance(json.loads(probe.stdout).get('server'),dict):
-            raise PanelError('Check the panel API key and enable the server API')
-        with tempfile.TemporaryDirectory(dir=BIN.parent) as temp:
-            path = download(temp)
-            created = []
-            try:
-                install_assets(Path(temp), HOME, created)
-                for target, content in [(SCRIPT, Path(__file__).read_bytes()), (UNIT, SERVICE.encode()),
-                                        (HOST, json.dumps(dict(origin=base,key=key)).encode())]:
-                    write(target, content)
-                    created.append(target)
-                os.replace(path, BIN)
-            except BaseException:
-                for target in created:
-                    clear(target)
-                raise
-    system('daemon-reload')
+    if any(os.path.lexists(p) for p in (HOST, BIN, UNIT, SCRIPT, HOME/'.unconfigured')):
+        check_host()
+        shortcut()
+        return
+    if (any(HOME.glob('*/.shared')) or subprocess.run(
+            ['systemctl','cat',UNIT.name], stdout=subprocess.DEVNULL).returncode == 0):
+        raise PanelError('Existing XMPlus installation. No files replaced')
+    with tempfile.TemporaryDirectory(dir=BIN.parent) as temp:
+        path = download(temp)
+        created = []
+        try:
+            install_assets(Path(temp), HOME, created)
+            for target, content in [(SCRIPT, Path(__file__).read_bytes()), (UNIT, SERVICE.encode()),
+                                    (HOME/'.unconfigured', b'')]:
+                write(target, content)
+                created.append(target)
+            os.replace(path, BIN)
+            created.append(BIN)
+            system('daemon-reload')
+            shortcut()
+        except BaseException:
+            for target in reversed(created):
+                clear(target)
+            raise
+
+
+def backup():
+    directory = Path(tempfile.mkdtemp(prefix='xmplus-backup-',dir='/root'))
+    archive = directory/'configuration.tar.gz'
+    with tarfile.open(archive, 'x:gz') as out:
+        for path in HOME.rglob('*'):
+            if path.name in ('.running','.ready','geoip.dat','geosite.dat') or path.name.endswith('.lock'):
+                continue
+            if not path.is_symlink() and path.is_file():
+                out.add(path,arcname=str(path.relative_to(HOME)),recursive=False)
+    print('Private configuration backup:', archive)
+
+
+def update(release=None):
+    if not release:
+        info = subprocess.check_output(['curl','-qfsS','--max-time','30',
+            'https://api.github.com/repos/hosseinpv1379/XMPlus-Custom/releases/latest'])
+        tag = json.loads(info)['tag_name']
+        if not re.fullmatch(r'v1[.]4[.]0-custom[.][1-9][0-9]{0,7}',tag):
+            raise PanelError('Incompatible release')
+        release = RELEASE.rsplit('/',2)[0]+'/'+tag+'/XMPlus-linux-amd64.zip'
+    tag = release.split('/')[-2]
+    version = subprocess.check_output([str(BIN),'version'],timeout=15).decode()
+    current = re.search(r'v1[.]4[.]0-custom[.]([0-9]+)',version)
+    if not current or int(current[1])>int(tag.split('.')[-1]):
+        raise PanelError('Cannot downgrade or replace an unknown version')
+    with tempfile.TemporaryDirectory(dir=BIN.parent) as temp:
+        candidate = download(temp,release)
+        if tag+'+' not in subprocess.check_output([str(candidate),'version'],timeout=15).decode():
+            raise PanelError('Unexpected binary version')
+        with zipfile.ZipFile(Path(temp)/'release.zip') as archive:
+            helper = archive.read('install.py')
+        if release.encode() not in helper:
+            raise PanelError('Incorrect installer version')
+        compile(helper,'host.py','exec')
+        active = subprocess.run(['systemctl','is-active','--quiet',UNIT.name]).returncode==0
+        ready = [p for p in HOME.glob('*/.ready') if p.parent.name.isdecimal()]
+        backup()
+        previous = SCRIPT.read_bytes()
+        original = Path(temp)/'previous'
+        os.link(BIN,original)
+        try:
+            write(SCRIPT,helper)
+            os.replace(candidate,BIN)
+            if active:
+                system('restart',UNIT.name)
+                deadline = time.monotonic()+180
+                while not all(p.is_file() for p in ready):
+                    if time.monotonic()>deadline:
+                        raise PanelError('Worker startup timed out')
+                    time.sleep(1)
+        except BaseException:
+            os.replace(original,BIN)
+            write(SCRIPT,previous)
+            if active:
+                system('restart',UNIT.name)
+            raise
+        print('Installed',tag)
+
+
+def configure():
+    check_host()
+    previous = HOST.read_bytes() if HOST.exists() else None
+    origin = json.loads(previous)['origin'] if previous else ''
+    base = input('HTTPS panel URL'+(' ['+origin+']' if origin else '')+': ').strip().rstrip('/') or origin
+    if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',base):
+        raise PanelError('Use the HTTPS panel origin without a path')
+    if origin and origin!=base and any(HOME.glob('[0-9]*/config.yml')):
+        raise PanelError('Remove existing nodes before changing panels')
+    node = input('Existing node ID for API verification only: ').strip()
+    if not re.fullmatch('[1-9][0-9]{0,9}',node) or int(node)>2147483647:
+        raise PanelError('Invalid node ID')
+    key = getpass.getpass('Panel API key: ').strip()
+    if not re.fullmatch('[!-~]+',key):
+        raise PanelError('Invalid API key')
+    probe = subprocess.run(['curl','-qfsS','--proto','=https','--max-time','20','--header','@-',
+                            base+'/api/server/'+node],input=('X-XM-Panel-Key: '+key+'\n').encode(),
+                           stdout=subprocess.PIPE)
+    try:
+        payload = json.loads(probe.stdout) if not probe.returncode else None
+    except ValueError:
+        payload = None
+    if not isinstance(payload,dict) or not isinstance(payload.get('server'),dict):
+        raise PanelError('Check node ID, API key and Server API access')
+    if previous:
+        if input('Replace panel settings and restart all nodes? [y/N] ').strip().lower()!='y':
+            return
+        backup()
+    write(HOST, json.dumps(dict(origin=base,key=key)).encode())
+    try:
+        system('enable',UNIT.name)
+        system('restart',UNIT.name)
+    except BaseException:
+        if previous:
+            write(HOST,previous)
+            system('restart',UNIT.name)
+        else:
+            clear(HOST)
+            system('disable','--now',UNIT.name)
+        raise
+    clear(HOME/'.unconfigured')
+    print('Panel verified. Select Add nodes to connect node IDs.')
+
+
+def prepare(base, node):
+    if not HOST.exists():
+        raise PanelError('Run xmplus and configure the panel first')
+    check_host()
+    if json.loads(HOST.read_bytes())['origin'] != base:
+        raise PanelError('Shared installation belongs to another panel')
     system('enable','--now',UNIT.name)
 
 
@@ -539,19 +667,23 @@ if __name__ == '__main__':
         if len(sys.argv) == 1:
             if os.geteuid() or os.uname().sysname != 'Linux' or os.uname().machine != 'x86_64' or not Path('/run/systemd/system').is_dir():
                 raise PanelError('Run as root on Linux AMD64 with systemd')
-            base = input('Panel URL (https://panel.example.com): ').strip().rstrip('/')
-            if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',base):
-                raise PanelError('Use the HTTPS panel origin without a path')
-            node = int(input('Node ID: ').strip())
-            if not 0 < node <= 2147483647:
-                raise PanelError('Invalid node ID')
             with Path('/root/.xmplus-host.lock').open('a') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX)
-                prepare(base,node)
-            if subprocess.run([str(BIN),'add','--help'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-                raise PanelError('Update the existing shared backend to Custom 12 or later from the panel first')
-            subprocess.run([str(BIN),'add',str(node)],check=True)
-            print('Node ready. Use xmplus to manage this VPS.')
+                bootstrap()
+                if SCRIPT.read_bytes()!=Path(__file__).read_bytes():
+                    if input('Update the existing shared installation and restart active nodes? [y/N] ').strip().lower()=='y':
+                        with (HOME/'.fleet.lock').open('a') as fleet:
+                            fcntl.flock(fleet,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            update(RELEASE)
+            subprocess.run([str(BIN),'menu'],check=True)
+            sys.exit(0)
+        if len(sys.argv)==2 and sys.argv[1] in ('configure','backup','update'):
+            if os.geteuid():
+                raise PanelError('Run as root')
+            with Path('/root/.xmplus-host.lock').open('a') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX)
+                check_host()
+                {'configure':configure, 'backup':backup, 'update':update}[sys.argv[1]]()
             sys.exit(0)
         if sys.argv[1] == 'serve':
             serve()

@@ -1,4 +1,4 @@
-# Shared VPS service (Custom 12)
+# Shared VPS service (Custom 14)
 
 Use the [GitHub installer](README.md) for a new VPS.
 
@@ -10,6 +10,6 @@ Keep private backups of legacy installations. Remove a node before deleting its 
 
 ## Local management
 
-Run `sudo xmplus` for the interactive menu or `sudo xmplus nodes` to print the local inventory. Shared workers create the lowercase shortcut when they start. If another program owns the shortcut, use `sudo /usr/local/bin/XMPlus menu`. The existing service command with --config continues to start the backend.
+Run `sudo xmplus` for the interactive menu or `sudo xmplus nodes` to print the local inventory. The installer creates the lowercase shortcut before the first worker starts. If another program owns the shortcut, use `sudo /usr/local/bin/XMPlus menu`. The existing service command with --config continues to start the backend.
 
-Enter an unassigned node ID in the Add node menu. The backend obtains a one-time ticket using the panel API key. Removal requires the ID twice, preserves the panel record and keeps a private backup under /root. The inventory excludes archived directories and never displays API credentials.
+Choose Configure panel once, then enter unassigned node IDs in Add nodes, separated by spaces or commas. The backend obtains a one-time ticket using the panel API key. Removal requires the ID twice, preserves the panel record and keeps a private backup under /root. The inventory excludes archived directories and never displays API credentials.

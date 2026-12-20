@@ -93,14 +93,22 @@ func newSetup(base, id, token string) (*setup, error) {
 	return s, err
 }
 
+func nodeNumber(id string) (int64, error) {
+	n, e := strconv.ParseInt(id, 10, 32)
+	if e != nil || n < 1 || strconv.FormatInt(n, 10) != id {
+		return 0, errors.New("invalid node ID")
+	}
+	return n, nil
+}
+
 func panelSetup(base, id string) (*setup, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || u.ForceQuery {
 		return nil, errors.New("expected HTTPS panel origin")
 	}
-	n, e := strconv.ParseInt(id, 10, 32)
-	if e != nil || n < 1 || strconv.FormatInt(n, 10) != id {
-		return nil, errors.New("invalid node ID")
+	n, e := nodeNumber(id)
+	if e != nil {
+		return nil, e
 	}
 	exe, e := os.Executable()
 	if e != nil {

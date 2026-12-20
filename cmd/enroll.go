@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	rootCmd.AddCommand(&cobra.Command{Use: "add NODE_ID", Short: "Connect an unassigned panel node to this host", Args: cobra.ExactArgs(1), SilenceUsage: true, RunE: func(_ *cobra.Command, args []string) error { return enrollNode(args[0]) }})
+	rootCmd.AddCommand(&cobra.Command{Use: "add NODE_ID [NODE_ID...]", Short: "Connect unassigned panel nodes to this host", Args: cobra.MinimumNArgs(1), SilenceUsage: true, RunE: func(_ *cobra.Command, args []string) error { return addNodes(args, enrollNode) }})
 	rootCmd.AddCommand(&cobra.Command{Use: "assets", Short: "Install missing configuration examples and geodata", Args: cobra.NoArgs, SilenceUsage: true, RunE: func(_ *cobra.Command, _ []string) error { return prepareAssets() }})
 }
 
@@ -120,7 +120,7 @@ func enrollNode(id string) error {
 	var panel struct{ Origin, Key string }
 	raw, e := os.ReadFile(nodeHome + "/.panel.json")
 	if e != nil || json.Unmarshal(raw, &panel) != nil || panel.Key == "" {
-		return errors.New("run the GitHub installer first")
+		return errors.New("select Configure panel in xmplus first")
 	}
 	s, e := panelSetup(panel.Origin, id)
 	if e != nil {

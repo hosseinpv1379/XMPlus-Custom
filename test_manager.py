@@ -1,0 +1,119 @@
+"""Offline checks for the two-stage installer and maintenance commands."""
+import json
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch, call
+
+import install as i
+
+
+class Manager(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        home = root/'etc'
+        # Use a separate binary name on case-insensitive test filesystems.
+        self.root = root
+        for name, value in dict(HOME=home, UNIT=root/'XMPlus.service',
+                                BIN=root/'bin/engine', SCRIPT=home/'host.py',
+                                HOST=home/'.panel.json').items():
+            self.mock(i, name, new=value)
+        self.run_cmd = self.mock(subprocess, 'run')
+        self.run_cmd.return_value.returncode = 1
+        self.system = self.mock(i, 'system')
+        self.download = self.mock(i, 'download', side_effect=self.bundle)
+
+    def mock(self, obj, name, **options):
+        context = patch.object(obj, name, **options)
+        self.addCleanup(context.stop)
+        return context.start()
+
+    def bundle(self, temp, release=i.RELEASE):
+        path = Path(temp)
+        for name in i.DEFAULTS+i.GEODATA:
+            (path/name).write_bytes(b'data')
+        with zipfile.ZipFile(path/'release.zip','w') as archive:
+            archive.write('install.py','install.py')
+        candidate = path/'XMPlus'
+        candidate.write_bytes(b'engine')
+        return candidate
+
+    def setup_panel(self):
+        self.run_cmd.return_value = subprocess.CompletedProcess([],0,b'{"server":{}}')
+        with patch('builtins.input',side_effect=['https://panel.test','12']), \
+                patch('getpass.getpass',return_value='test-only'):
+            i.configure()
+
+    def test_setup_and_repeat(self):
+        i.bootstrap()
+        self.assertFalse(i.HOST.exists())
+        self.assertTrue(i.BIN.with_name('xmplus').is_symlink())
+        self.system.assert_called_once_with('daemon-reload')
+        (i.HOME/'rulelist').write_text('custom')
+        i.bootstrap()
+        self.assertEqual(self.download.call_count,1)
+        self.setup_panel()
+        self.assertEqual(i.HOST.stat().st_mode & 0o777,0o600)
+        self.assertEqual(json.loads(i.HOST.read_text())['origin'],'https://panel.test')
+        self.assertNotIn('test-only',str(self.run_cmd.call_args[0]))
+        i.bootstrap()
+        self.assertEqual((i.HOME/'rulelist').read_text(),'custom')
+        self.assertFalse((i.HOME/'12').exists())
+        self.system.assert_has_calls([call('enable',i.UNIT.name),call('restart',i.UNIT.name)])
+
+    def test_wrong_key(self):
+        i.bootstrap()
+        with patch('builtins.input',side_effect=['https://panel.test','12']), \
+                patch('getpass.getpass',return_value='wrong'), self.assertRaises(i.PanelError):
+            i.configure()
+        self.assertFalse(i.HOST.exists())
+        self.assertTrue((i.HOME/'.unconfigured').exists())
+
+    def test_rollback(self):
+        i.bootstrap()
+        self.setup_panel()
+        i.BIN.write_bytes(b'previous')
+        original = i.SCRIPT.read_bytes()
+        self.system.side_effect = [RuntimeError(),None]
+        with patch.object(i,'backup'), patch.object(subprocess,'check_output',
+                return_value=b'XMPlus v1.4.0-custom.14+xray'), self.assertRaises(RuntimeError):
+            i.update(i.RELEASE)
+        self.assertEqual(i.BIN.read_bytes(),b'previous')
+        self.assertEqual(i.SCRIPT.read_bytes(),original)
+
+    def test_failed_install(self):
+        self.system.side_effect = RuntimeError()
+        with self.assertRaises(RuntimeError):
+            i.bootstrap()
+        self.assertFalse(i.BIN.exists())
+        self.assertEqual(list(i.HOME.iterdir()),[])
+        self.download.side_effect = OSError('download interrupted')
+        with self.assertRaises(OSError):
+            i.bootstrap()
+        self.assertFalse(i.SCRIPT.exists())
+
+    def test_backup(self):
+        i.bootstrap()
+        self.setup_panel()
+        dest = self.root/'backup'
+        dest.mkdir()
+        with patch('tempfile.mkdtemp', return_value=str(dest)):
+            i.backup()
+        with i.tarfile.open(dest/'configuration.tar.gz') as archive:
+            self.assertIn('.panel.json',archive.getnames())
+            self.assertNotIn('geoip.dat',archive.getnames())
+
+    def test_foreign_binary(self):
+        i.BIN.parent.mkdir()
+        i.BIN.write_bytes(b'other')
+        with self.assertRaises(i.PanelError):
+            i.bootstrap()
+        self.assertEqual(i.BIN.read_bytes(),b'other')
+
+
+if __name__ == '__main__':
+    unittest.main()
