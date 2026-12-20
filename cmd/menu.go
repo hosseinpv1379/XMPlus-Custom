@@ -56,8 +56,7 @@ func serviceActive() bool {
 	return exec.Command("systemctl", "is-active", "--quiet", "XMPlus.service").Run() == nil
 }
 
-func showNodes(home string, out io.Writer) ([]localNode, error) {
-	active := home != nodeHome || serviceActive()
+func readNodes(home string, active bool) ([]localNode, error) {
 	dirs, err := os.ReadDir(home)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -103,6 +102,14 @@ func showNodes(home string, out io.Writer) ([]localNode, error) {
 		nodes = append(nodes, n)
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].id < nodes[j].id })
+	return nodes, nil
+}
+
+func showNodes(home string, out io.Writer) ([]localNode, error) {
+	nodes, err := readNodes(home, home != nodeHome || serviceActive())
+	if err != nil {
+		return nil, err
+	}
 	fmt.Fprintln(out, "\nLocal nodes\nID         Status")
 	for _, n := range nodes {
 		fmt.Fprintf(out, "%-10d %s\n", n.id, n.state)
@@ -248,42 +255,42 @@ func terminalMenu() error {
 		}
 		return strings.TrimSpace(scan.Text())
 	}
+	page := 0
+	redraw := false
 	for {
-		fmt.Println("\nXMPlus Custom Manager")
-		showVersion()
-		nodes, e := showNodes(nodeHome, os.Stdout)
-		if e != nil {
-			return e
+		d := terminalDashboard()
+		active := serviceActive()
+		nodes, err := readNodes(nodeHome, active)
+		if err != nil {
+			return err
 		}
-		ready := 0
-		for _, n := range nodes {
-			if n.state == "Ready" {
-				ready++
-			}
+		view, current, pages := d.render(nodes, active, panelStatus(), page)
+		if redraw && d.interactive {
+			fmt.Print("\033[2J\033[H")
+		} else {
+			fmt.Println()
 		}
-		state := "Inactive"
-		if serviceActive() {
-			state = "Running"
-		}
-		fmt.Printf("\nService: %s    Nodes: %d ready / %d total\nPanel: %s\n", state, ready, len(nodes), panelStatus())
-		fmt.Println(`
-Configuration                 Service
- 1  Configure panel            5  Start service
- 2  Add nodes                  6  Stop service
- 3  Manage nodes               7  Restart service
- 4  View configuration         8  Service status
-                               9  Recent logs
-Maintenance
-10  Update backend            12  Backup configuration
-11  Update host GeoIP/GeoSite 13  Advanced tools
-
- r  Refresh                    0  Exit`)
-		choice := ask("Select: ")
-		if choice == "0" || choice == "" {
+		fmt.Print(view)
+		choice := strings.ToLower(ask(d.paint("1;36", "Select > ")))
+		if choice == "" || choice == "0" {
 			return scan.Err()
 		}
-		if e := menuAction(choice, nodes, ask); e != nil {
-			fmt.Fprintln(os.Stderr, "Operation failed:", e)
+		page = current
+		redraw = true
+		if choice == "r" {
+			continue
+		}
+		if pages > 1 && (choice == "n" || choice == "p") {
+			if choice == "n" {
+				page = (page + 1) % pages
+			} else {
+				page = (page + pages - 1) % pages
+			}
+			continue
+		}
+		redraw = false
+		if err := menuAction(choice, nodes, ask); err != nil {
+			fmt.Fprintln(os.Stderr, d.paint("1;31", "Operation failed:"), err)
 		}
 	}
 }

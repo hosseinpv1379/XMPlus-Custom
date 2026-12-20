@@ -97,7 +97,7 @@ class Manager(unittest.TestCase):
         original = i.SCRIPT.read_bytes()
         self.system.side_effect = [RuntimeError(),None]
         with patch.object(i,'backup'), patch.object(subprocess,'check_output',
-                return_value=b'XMPlus v1.4.0-custom.15+xray'), self.assertRaises(RuntimeError):
+                return_value=b'XMPlus v1.4.0-custom.16+xray'), self.assertRaises(RuntimeError):
             i.update(i.RELEASE)
         self.assertEqual(i.BIN.read_bytes(),b'previous')
         self.assertEqual(i.SCRIPT.read_bytes(),original)
