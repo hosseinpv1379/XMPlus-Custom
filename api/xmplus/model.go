@@ -2,6 +2,7 @@ package xmplus
 
 import (
 	"encoding/json"
+	"github.com/XMPlusDev/XMPlus/api"
 )
 
 type serverConfig struct {
@@ -129,6 +130,7 @@ type IllegalItem struct {
 }
 
 type networkSettings struct {
+	SmartPorts    []api.SmartPort `json:"smartPorts"`
 	ProxyProtocol bool            `json:"acceptProxyProtocol"`
 	Path          string          `json:"path"`
 	Host          string          `json:"host"`
@@ -156,6 +158,14 @@ func (n *networkSettings) UnmarshalJSON(b []byte) error {
 	}
 	*n = networkSettings(parsed)
 	if n.Transport == "xhttp" || n.Transport == "splithttp" {
+		if len(n.SmartPorts) > 0 {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(b, &fields); err != nil {
+				return err
+			}
+			delete(fields, "smartPorts")
+			b, _ = json.Marshal(fields)
+		}
 		n.XHTTP = append(json.RawMessage(nil), b...)
 	}
 	return nil

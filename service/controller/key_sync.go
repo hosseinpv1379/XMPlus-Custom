@@ -173,6 +173,8 @@ func (c *Controller) replaceKey(path string, p keyPlan) error {
 	}
 	c.config.VLESSDecryption = p.Decryption
 	c.nodeInfo.Encryption = p.Public
+	c.stopSmart()
+	c.syncSmart(nil, nil)
 	return nil
 }
 

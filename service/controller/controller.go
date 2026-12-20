@@ -24,6 +24,7 @@ import (
 )
 
 type Controller struct {
+	smart            map[api.SmartPort]string
 	panel            routingSync
 	server           *core.Instance
 	config           *Config
@@ -140,6 +141,7 @@ func (c *Controller) Start() error {
 		}
 	}
 
+	c.syncSmart(nil, nil)
 	// Add periodic tasks
 	c.tasks = append(c.tasks,
 		periodicTask{
@@ -212,6 +214,15 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		}
 	}
 
+	// Updating package ports alone must not restart the primary listener.
+	if nodeInfoChanged && (len(c.nodeInfo.SmartPorts) > 0 || len(newNodeInfo.SmartPorts) > 0) {
+		previous := *c.nodeInfo
+		previous.SmartPorts = newNodeInfo.SmartPorts
+		if reflect.DeepEqual(&previous, newNodeInfo) {
+			c.nodeInfo.SmartPorts = newNodeInfo.SmartPorts
+			nodeInfoChanged = false
+		}
+	}
 	// Validate new VLESS keys and XHTTP settings before tearing down a working tag.
 	if nodeInfoChanged && !reflect.DeepEqual(c.nodeInfo, newNodeInfo) {
 		if err := validateUpdate(c.config, newNodeInfo); err != nil {
@@ -249,6 +260,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 	if nodeInfoChanged {
 		if !reflect.DeepEqual(c.nodeInfo, newNodeInfo) {
 			// Remove old tag
+			c.stopSmart()
 			oldTag := c.Tag
 			err := c.removeOldTag(oldTag)
 			if err != nil {
@@ -323,6 +335,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		}
 	}
 
+	var deleted, added []api.SubscriptionInfo
 	if nodeInfoChanged {
 		err = c.addNewSubscription(newSubscriptionInfo, newNodeInfo)
 		if err != nil {
@@ -336,7 +349,6 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 			return nil
 		}
 	} else {
-		var deleted, added []api.SubscriptionInfo
 		if subscriptionChanged {
 			deleted, added = compareSubscriptionList(c.subscriptionList, newSubscriptionInfo)
 			if len(deleted) > 0 {
@@ -362,6 +374,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		}
 	}
 	c.subscriptionList = newSubscriptionInfo
+	c.syncSmart(deleted, added)
 	return nil
 }
 

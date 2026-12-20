@@ -21,7 +21,14 @@ type Config struct {
 	RuleListPath    string `mapstructure:"RuleListPath"`
 }
 
+type SmartPort struct {
+	Kind string `json:"kind"`
+	Port int    `json:"port"`
+	Path string `json:"path,omitempty"`
+}
+
 type NodeInfo struct {
+	SmartPorts           []SmartPort
 	NodeType             string
 	NodeID               int
 	Port                 string

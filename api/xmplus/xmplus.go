@@ -528,6 +528,7 @@ func (c *APIClient) parseNodeResponse(s *serverConfig) (*api.NodeInfo, error) {
 	}
 
 	nodeInfo := &api.NodeInfo{
+		SmartPorts:           s.NetworkSettings.SmartPorts,
 		NodeType:             NodeType,
 		NodeID:               c.NodeID,
 		Port:                 s.Port,
