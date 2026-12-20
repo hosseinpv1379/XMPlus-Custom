@@ -13,6 +13,11 @@ import (
 
 func fakeNode(t *testing.T, home, id string) string {
 	t.Helper()
+	if !regular(filepath.Join(home, ".panel.json")) {
+		if err := os.WriteFile(filepath.Join(home, ".panel.json"), []byte(`{"origin":"https://panel.test","key":"panel-test-key"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dir := filepath.Join(home, id)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -148,5 +153,61 @@ func TestHostNoSymlink(t *testing.T) {
 	}
 	if syncHost(home) == nil {
 		t.Fatal("linked YAML accepted")
+	}
+}
+
+func TestSharedAPIKey(t *testing.T) {
+	home := t.TempDir()
+	first := fakeNode(t, home, "31")
+	second := fakeNode(t, home, "32")
+	path := filepath.Join(home, "config.yml")
+	sync := func() string {
+		t.Helper()
+		if err := syncHost(home); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	raw := sync()
+	if strings.Contains(raw, "xm3_") || strings.Count(raw, "panel-test-key") != 2 {
+		t.Fatal("different keys in shared YAML")
+	}
+	// Simulate a Custom 17 file and preserve an unrelated edit during migration.
+	legacy := strings.ReplaceAll(raw, "panel-test-key", "xm3_"+strings.Repeat("a", 64))
+	legacy = strings.Replace(legacy, "Timeout: 30", "Timeout: 47", 1)
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if migrated := sync(); strings.Contains(migrated, "xm3_") || !strings.Contains(migrated, "Timeout: 47") {
+		t.Fatal("migration failed")
+	}
+	if err := os.WriteFile(filepath.Join(home, ".panel.json"), []byte(`{"origin":"https://panel.test","key":"012345"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sync(), "panel-test-key") {
+		t.Fatal("stale panel key")
+	}
+	for _, dir := range []string{first, second} {
+		v, e := workerConfig(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var c manager.Config
+		if e = v.Unmarshal(&c); e != nil {
+			t.Fatal(e)
+		}
+		if c.NodesConfig[0].ApiConfig.Key != "012345" || c.NodesConfig[0].ApiConfig.ManagementToken != "xm3_"+strings.Repeat("a", 64) {
+			t.Fatal("worker did not use the exact panel key")
+		}
+	}
+	if err := os.Chmod(filepath.Join(home, ".panel.json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if syncHost(home) == nil {
+		t.Fatal("public panel settings accepted")
 	}
 }

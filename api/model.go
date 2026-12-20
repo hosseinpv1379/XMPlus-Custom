@@ -13,11 +13,12 @@ const (
 
 // Config API config
 type Config struct {
-	APIHost      string `mapstructure:"ApiHost"`
-	NodeID       int    `mapstructure:"NodeID"`
-	Key          string `mapstructure:"ApiKey"`
-	Timeout      int    `mapstructure:"Timeout"`
-	RuleListPath string `mapstructure:"RuleListPath"`
+	ManagementToken string `mapstructure:"ManagementToken" json:"-" yaml:"-"`
+	APIHost         string `mapstructure:"ApiHost"`
+	NodeID          int    `mapstructure:"NodeID"`
+	Key             string `mapstructure:"ApiKey"`
+	Timeout         int    `mapstructure:"Timeout"`
+	RuleListPath    string `mapstructure:"RuleListPath"`
 }
 
 type NodeInfo struct {

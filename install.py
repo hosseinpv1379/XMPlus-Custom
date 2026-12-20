@@ -184,7 +184,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.17/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.18/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -472,6 +472,10 @@ def update(release=None):
         ready = [p for p in HOME.glob('*/.ready') if p.parent.name.isdecimal()]
         backup()
         previous = SCRIPT.read_bytes()
+        config = HOME/'config.yml'
+        if config.is_symlink():
+            raise PanelError('Linked host configuration')
+        previous_yaml = config.read_bytes() if config.exists() else None
         original = Path(temp)/'previous'
         os.link(BIN,original)
         try:
@@ -488,6 +492,8 @@ def update(release=None):
         except BaseException:
             os.replace(original,BIN)
             write(SCRIPT,previous)
+            if previous_yaml is not None and config.read_bytes()!=previous_yaml:
+                write(config,previous_yaml)
             if active:
                 system('restart',UNIT.name)
             raise
@@ -524,11 +530,13 @@ def configure():
         backup()
     write(HOST, json.dumps(dict(origin=base,key=key)).encode())
     try:
+        subprocess.run([str(BIN),'config-sync'],check=True)
         system('enable',UNIT.name)
         system('restart',UNIT.name)
     except BaseException:
         if previous:
             write(HOST,previous)
+            subprocess.run([str(BIN),'config-sync'],check=True)
             system('restart',UNIT.name)
         else:
             clear(HOST)

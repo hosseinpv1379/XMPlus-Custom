@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -48,12 +47,8 @@ func panelStatus() string {
 	if !regular(nodeHome + "/.panel.json") {
 		return "Not configured"
 	}
-	raw, err := os.ReadFile(nodeHome + "/.panel.json")
-	var panel struct{ Origin, Key string }
-	if err != nil || json.Unmarshal(raw, &panel) != nil || panel.Key == "" {
-		return "Invalid settings"
-	}
-	if _, err := panelSetup(panel.Origin, "1"); err != nil {
+	panel, err := readPanel(nodeHome)
+	if err != nil {
 		return "Invalid settings"
 	}
 	return panel.Origin

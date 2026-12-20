@@ -62,6 +62,9 @@ func startFleet(config *manager.Config) {
 		return
 	}
 	a := *n.ApiConfig
+	if os.Getenv("XMPLUS_SHARED") == "1" {
+		a.Key = a.ManagementToken
+	}
 	id := strconv.Itoa(a.NodeID)
 	wd, _ := os.Getwd()
 	if !strings.HasPrefix(a.Key, "xm3_") || !validToken(a.Key[4:]) || wd != "/etc/XMPlus/"+id || cfgFile != wd+"/config.yml" {

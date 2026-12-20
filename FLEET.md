@@ -1,10 +1,10 @@
-# Shared VPS service (Custom 17)
+# Shared VPS service (Custom 18)
 
 Use the [GitHub installer](README.md) for a new VPS.
 
 XMPlus.service runs /etc/XMPlus/host.py. Each managed node runs the same /usr/local/bin/XMPlus in its own working directory. Node restarts are independent. Shared binary upgrades restart all workers. Check journalctl -u XMPlus. Allow listener ports in the firewall separately.
 
-The panel key in /etc/XMPlus/.panel.json grants panel-wide Server API access. Keep it private. After rotating the key, update the key field as root and restart XMPlus.service. Per-node credentials remain in /etc/XMPlus/<id>/config.yml for fleet operations, routing and key synchronization. Do not copy these files, .host-key or private backups into machine images.
+The panel key in /etc/XMPlus/.panel.json grants panel-wide Server API access. Keep it private. The same panel key appears under ApiKey in every managed entry in /etc/XMPlus/config.yml. After rotating the key, configure it once with option 1 in xmplus. This refreshes the YAML and restarts the service. Per-node credentials remain in /etc/XMPlus/<id>/config.yml for fleet operations, routing and key synchronization. Do not copy these files, .host-key or private backups into machine images.
 
 Keep private backups of legacy installations. Remove a node before deleting its panel record. Removing the last worker leaves the shared service installed.
 

@@ -22,6 +22,25 @@ const configHeader = "# XMPlus managed host. Edit settings here, then restart th
 
 var badHostConfig = errors.New("check /etc/XMPlus/config.yml and managed node IDs; existing settings were preserved")
 
+type panelSettings struct{ Origin, Key string }
+
+func readPanel(home string) (panelSettings, error) {
+	var panel panelSettings
+	path := filepath.Join(home, ".panel.json")
+	st, e := os.Lstat(path)
+	if e != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+		return panel, badHostConfig
+	}
+	raw, e := os.ReadFile(path)
+	if e != nil || json.Unmarshal(raw, &panel) != nil || panel.Key == "" || strings.IndexFunc(panel.Key, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+		return panelSettings{}, badHostConfig
+	}
+	if _, e := panelSetup(panel.Origin, "1"); e != nil {
+		return panelSettings{}, badHostConfig
+	}
+	return panel, nil
+}
+
 func init() {
 	rootCmd.AddCommand(&cobra.Command{Use: "config-sync", Short: "Initialize the shared YAML and import registered nodes", Args: cobra.NoArgs, SilenceUsage: true, RunE: func(*cobra.Command, []string) error {
 		if os.Geteuid() != 0 {
@@ -258,6 +277,25 @@ func syncHost(home string) error {
 		list.Content = append(list.Content, entry)
 		changed = true
 	}
+	// Migrate old per-node API fields and propagate a verified panel key change.
+	// Only copy the key to entries bound to the configured HTTPS origin.
+	if len(list.Content) > 0 {
+		panel, err := readPanel(home)
+		if err != nil {
+			return err
+		}
+		for _, entry := range list.Content {
+			a := field(entry, "ApiConfig")
+			host, key := field(a, "ApiHost"), field(a, "ApiKey")
+			if host == nil || host.Value != panel.Origin || key == nil || key.Kind != yaml.ScalarNode {
+				return badHostConfig
+			}
+			if key.Value != panel.Key || key.Style != yaml.DoubleQuotedStyle || key.Tag != "!!str" {
+				*key = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: panel.Key}
+				changed = true
+			}
+		}
+	}
 	if !changed {
 		return nil
 	}
@@ -299,12 +337,18 @@ func workerConfig(dir string) (*viper.Viper, error) {
 		if id == nil || id.Value != filepath.Base(dir) {
 			continue
 		}
-		for _, k := range []string{"ApiHost", "ApiKey"} {
-			val := field(a, k)
-			if val == nil || val.Value != private["ApiConfig"].(map[string]any)[k] {
-				return nil, badHostConfig
-			}
+		panel, err := readPanel(home)
+		host, key := field(a, "ApiHost"), field(a, "ApiKey")
+		registrationAPI := private["ApiConfig"].(map[string]any)
+		if err != nil || host == nil || host.Value != panel.Origin || host.Value != registrationAPI["ApiHost"] || key == nil || key.Value != panel.Key {
+			return nil, badHostConfig
 		}
+		// Keep internal lifecycle authorization out of the editable YAML.
+		var credentials yaml.Node
+		if credentials.Encode(map[string]any{"ManagementToken": registrationAPI["ApiKey"]}) != nil {
+			return nil, badHostConfig
+		}
+		overlay(a, &credentials)
 		c := field(entry, "ControllerConfig")
 		if c == nil || c.Kind != yaml.MappingNode {
 			return nil, badHostConfig

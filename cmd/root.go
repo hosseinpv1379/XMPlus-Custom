@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -72,6 +73,11 @@ func getConfig() (*viper.Viper, error) {
 		log.Panicf("Config file error: %s \n", err)
 	}
 
+	// A managed host file is never a standalone legacy query-key configuration.
+	used, _ := filepath.Abs(config.ConfigFileUsed())
+	if used == nodeHome+"/config.yml" && regular(nodeHome+"/.panel.json") {
+		return nil, fmt.Errorf("start the managed service through xmplus")
+	}
 	config.WatchConfig() // Watch the config
 
 	return config, nil

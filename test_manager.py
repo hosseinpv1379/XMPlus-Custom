@@ -77,11 +77,24 @@ class Manager(unittest.TestCase):
         self.setup_panel()
         self.assertEqual(i.HOST.stat().st_mode & 0o777,0o600)
         self.assertEqual(json.loads(i.HOST.read_text())['origin'],'https://panel.test')
-        self.assertNotIn('test-only',str(self.run_cmd.call_args[0]))
+        self.assertNotIn('test-only',str([c.args for c in self.run_cmd.call_args_list]))
+        self.run_cmd.assert_called_with([str(i.BIN),'config-sync'],check=True)
         i.bootstrap()
         self.assertEqual((i.HOME/'rulelist').read_text(),'custom')
         self.assertFalse((i.HOME/'12').exists())
         self.system.assert_has_calls([call('enable',i.UNIT.name),call('restart',i.UNIT.name)])
+
+    def test_key_change_rollback(self):
+        i.bootstrap()
+        self.setup_panel()
+        previous = i.HOST.read_bytes()
+        self.run_cmd.reset_mock()
+        self.system.side_effect = [None, RuntimeError(), None]
+        with patch('builtins.input',side_effect=['','12','y']), patch.object(i,'backup'), \
+                patch('getpass.getpass',return_value='rotated'), self.assertRaises(RuntimeError):
+            i.configure()
+        self.assertEqual(i.HOST.read_bytes(),previous)
+        self.assertEqual(self.run_cmd.call_args_list[-2:], [call([str(i.BIN),'config-sync'],check=True)]*2)
 
     def test_wrong_key(self):
         i.bootstrap()
@@ -98,7 +111,7 @@ class Manager(unittest.TestCase):
         original = i.SCRIPT.read_bytes()
         self.system.side_effect = [RuntimeError(),None]
         with patch.object(i,'backup'), patch.object(subprocess,'check_output',
-                return_value=b'XMPlus v1.4.0-custom.17+xray'), self.assertRaises(RuntimeError):
+                return_value=b'XMPlus v1.4.0-custom.18+xray'), self.assertRaises(RuntimeError):
             i.update(i.RELEASE)
         self.assertEqual(i.BIN.read_bytes(),b'previous')
         self.assertEqual(i.SCRIPT.read_bytes(),original)

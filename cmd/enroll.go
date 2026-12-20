@@ -117,9 +117,8 @@ func enrollNode(id string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run as root")
 	}
-	var panel struct{ Origin, Key string }
-	raw, e := os.ReadFile(nodeHome + "/.panel.json")
-	if e != nil || json.Unmarshal(raw, &panel) != nil || panel.Key == "" {
+	panel, e := readPanel(nodeHome)
+	if e != nil {
 		return errors.New("select Configure panel in xmplus first")
 	}
 	s, e := panelSetup(panel.Origin, id)
