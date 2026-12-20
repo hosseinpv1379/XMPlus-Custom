@@ -4,7 +4,7 @@ Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/X
 
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -15,7 +15,7 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/install.sh -o "$f"; echo "0c06f6274817aaa1d338bfeddb5ee9cdb9f097982fb44053cdd8ddc74b5793f5  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/install.sh -o "$f"; echo "750412d40040c62b376c6d4c063b919514e8cb4a2ab4f5df19b3876e1368fd57  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
@@ -33,7 +33,7 @@ Installation finishes without reading input or opening a menu. Run `xmplus` as r
 On a configured VPS, upgrade the service as root. The installer backs up the old configuration, migrates the recognized Python unit and removes the old host.py after a successful upgrade. Python is used for installation and upgrades. Node supervision and local node management run in Go.
 
 ```bash
-bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/install.sh) --upgrade
+bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/install.sh) --upgrade
 systemctl cat XMPlus.service
 ```
 
@@ -71,7 +71,7 @@ If a panel upgrade updated only the binary, run the shell installer with `--upgr
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.23/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.24/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |
