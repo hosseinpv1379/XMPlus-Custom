@@ -19,6 +19,8 @@ import (
 // Only the poller accesses the revision fields. Binding changes share the
 // mutex with publication; no network IO happens under this lock.
 type routingSync struct {
+	dir        string
+	retryAt    time.Time
 	geo        geoStatus
 	monitoring bool
 	certPath   string
@@ -44,6 +46,10 @@ func (c *Controller) startRouting() {
 	p.tag = c.Tag
 	if strings.HasPrefix(c.clientInfo.Key, "xm3_") {
 		p.geo.init(c.clientInfo.NodeID)
+	}
+	p.dir = c.routeDirectory()
+	if err := c.restoreRoutes(); err != nil {
+		log.Printf("node %d cannot restore stored routing: %s", c.clientInfo.NodeID, err)
 	}
 	// Load the panel policy before registering the first subscription.
 	if err := c.syncRouting(ctx); err != nil {
@@ -100,6 +106,10 @@ func (c *Controller) stopRouting() {
 
 func (c *Controller) syncRouting(ctx context.Context) error {
 	p := &c.panel
+	if p.reason == "routing-storage" && time.Now().After(p.retryAt) {
+		p.rejected = 0
+		p.reason = ""
+	}
 	if p.geo.finish() && p.reason == "invalid-rule-or-geodata" {
 		p.rejected = 0
 		p.reason = ""
@@ -169,7 +179,22 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		p.reason = err.Error()
 		return err
 	}
-	p.monitoring = g != nil && (res.Header.Get("X-XM-Monitor") == "1" || len(g.Pools) > 0)
+	if err := c.saveRoutes(reply.Revision, reply.Policy); err != nil {
+		if g != nil {
+			g.Close()
+		}
+		p.rejected = reply.Revision
+		p.reason = "routing-storage"
+		p.retryAt = time.Now().Add(time.Minute)
+		return fmt.Errorf("cannot persist routing: %w", err)
+	}
+	c.publishRoutes(g, reply.Revision, res.Header.Get("X-XM-Monitor") == "1")
+	return nil
+}
+
+func (c *Controller) publishRoutes(g *xdispatcher.Generation, revision int64, monitor bool) {
+	p := &c.panel
+	p.monitoring = g != nil && (monitor || len(g.Pools) > 0)
 	if p.monitoring {
 		g.StartMonitor(g.ProbeTags)
 	}
@@ -177,11 +202,10 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 	p.mu.Lock()
 	c.dispatcher.Panel.Replace(p.tag, g)
 	p.mu.Unlock()
-	p.active = reply.Revision
-	if reply.Revision > p.rejected {
+	p.active = revision
+	if revision > p.rejected {
 		p.rejected = 0
 		p.reason = ""
 	}
-	log.Printf("node %d applied routing revision %d", reply.Node, reply.Revision)
-	return nil
+	log.Printf("node %d applied routing revision %d", c.clientInfo.NodeID, revision)
 }

@@ -115,7 +115,7 @@ class Manager(unittest.TestCase):
         original = i.SCRIPT.read_bytes()
         self.system.side_effect = [None,RuntimeError(),None,None]
         with patch.object(i,'backup'), patch.object(subprocess,'check_output',
-                return_value=b'XMPlus v1.4.0-custom.19+xray'), self.assertRaises(RuntimeError):
+                return_value=b'XMPlus v1.4.0-custom.20+xray'), self.assertRaises(RuntimeError):
             i.update(i.RELEASE)
         self.assertEqual(i.BIN.read_bytes(),b'previous')
         self.assertEqual(i.SCRIPT.read_bytes(),original)
@@ -131,7 +131,7 @@ class Manager(unittest.TestCase):
         cfg = i.HOME/'config.yml'
         cfg.write_bytes(b'private YAML')
         with patch.object(i,'backup'), patch.object(subprocess,'check_output',
-                side_effect=[b'XMPlus v1.4.0-custom.18+xray', b'XMPlus v1.4.0-custom.19+xray']):
+                side_effect=[b'XMPlus v1.4.0-custom.18+xray', b'XMPlus v1.4.0-custom.20+xray']):
             i.install_host(upgrade=True)
         self.assertFalse(i.SCRIPT.exists())
         self.assertEqual(i.UNIT.read_text(),i.SERVICE)

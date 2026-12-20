@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,6 +85,7 @@ func TestHotRoutes(t *testing.T) {
 	server := instance(t, nil, out)
 	ctl := &Controller{server: server, config: &Config{RoutingToken: "token"}, clientInfo: api.ClientInfo{APIHost: panel.URL, Key: "test", NodeID: 9}, dispatcher: server.GetFeature(routing.DispatcherType()).(*xdispatcher.DefaultDispatcher), obm: server.GetFeature(outbound.ManagerType()).(outbound.Manager)}
 	ctl.panel.tag = "node9"
+	ctl.panel.dir = t.TempDir()
 	defer ctl.dispatcher.Panel.Replace("node9", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
@@ -133,9 +136,43 @@ func TestHotRoutes(t *testing.T) {
 		}
 		expect(dial("node9"), 'b')
 	}
+	// Simulate a restart while the routing endpoint returns HTTP 503.
+	for _, name := range []string{"outbound.json", "route.json", routeCommit} {
+		st, e := os.Stat(filepath.Join(ctl.panel.dir, name))
+		check(t, e)
+		if st.Mode().Perm() != 0600 {
+			t.Fatal("unsafe routing file permissions")
+		}
+	}
+	// Simulate one interrupted rename. Recovery must use the last valid pair.
+	check(t, os.WriteFile(filepath.Join(ctl.panel.dir, "route.json"), []byte("{}"), 0600))
+	restored := &Controller{server: server, config: ctl.config, clientInfo: ctl.clientInfo, dispatcher: ctl.dispatcher, obm: ctl.obm}
+	restored.panel.dir = ctl.panel.dir
+	restored.panel.tag = "restarted"
+	defer ctl.dispatcher.Panel.Replace("restarted", nil)
+	check(t, restored.restoreRoutes())
+	if restored.panel.active != 2 || restored.syncRouting(ctx) == nil {
+		t.Fatal("expected cached routing and offline endpoint")
+	}
+	expect(dial("restarted"), 'b')
+	data, e := os.ReadFile(filepath.Join(ctl.panel.dir, "route.json"))
+	check(t, e)
+	if !strings.Contains(string(data), "outboundTag") {
+		t.Fatal("route file not recovered")
+	}
+	restored.clientInfo.NodeID = 10
+	if restored.restoreRoutes() == nil {
+		t.Fatal("cross-node cache accepted")
+	}
+	restored.clientInfo = ctl.clientInfo
 	version.Store(5)
 	check(t, ctl.syncRouting(ctx))
 	expect(dial("node9"), 'a')
+	check(t, restored.restoreRoutes())
+	if restored.panel.active != 5 || restored.panel.generation != nil {
+		t.Fatal("disabled policy was reactivated")
+	}
+	expect(dial("restarted"), 'a')
 	for _, bad := range []string{"script", "webhook", "ext:foo.dat:bar"} {
 		raw := strings.Replace(`{"enabled":true,"outbounds":[{"tag":"deny","protocol":"blackhole"}],"routing":{"domainStrategy":"AsIs","rules":[{"outboundTag":"deny","KEY":["VALUE"]}]}}`, "KEY", bad, 1)
 		if strings.HasPrefix(bad, "ext:") {
@@ -228,5 +265,33 @@ func TestSharedHostOutboundIsolation(t *testing.T) {
 	check(t, sync(a, 17, 3, "freedom", "exit"))
 	if a.panel.active != 3 || b.panel.active != 1 || b.panel.generation != second || a.panel.generation == first {
 		t.Fatal("revision crossed node boundary")
+	}
+}
+
+func TestRouteFileCollision(t *testing.T) {
+	c := &Controller{clientInfo: api.ClientInfo{NodeID: 8}, config: &Config{RoutingToken: "test"}}
+	c.panel.dir = t.TempDir()
+	path := filepath.Join(c.panel.dir, "outbound.json")
+	raw := json.RawMessage(`{"enabled":false,"outbounds":[],"routing":{"rules":[],"domainStrategy":"AsIs"}}`)
+	check(t, os.WriteFile(path, []byte("manual"), 0600))
+	if c.saveRoutes(1, raw) == nil {
+		t.Fatal("adopted manual configuration")
+	}
+	data, e := os.ReadFile(path)
+	check(t, e)
+	if string(data) != "manual" {
+		t.Fatal("manual settings changed")
+	}
+	check(t, os.Remove(path))
+	check(t, c.saveRoutes(1, raw))
+	check(t, os.Remove(path))
+	check(t, os.Symlink(filepath.Join(c.panel.dir, "route.json"), path))
+	if c.saveRoutes(2, raw) == nil {
+		t.Fatal("accepted linked file")
+	}
+	rec, e := c.readRoutes()
+	check(t, e)
+	if rec.Revision != 1 {
+		t.Fatal("failed write advanced revision")
 	}
 }

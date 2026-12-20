@@ -4,7 +4,7 @@ Independent XMPlus node backend based on [XMPlusDev/XMPlus](https://github.com/X
 
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -15,7 +15,7 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.sh -o "$f"; echo "26bac033fa8d3c5a5a32f75a6919b8468f68cf35e50ff94bf95d02e77f11066a  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/install.sh -o "$f"; echo "76ef95d670445fd890a0eb7be3271c2f922a49315c02e6baa25ab0eb2b236848  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
@@ -33,7 +33,7 @@ Installation finishes without reading input or opening a menu. Run `xmplus` as r
 On a configured VPS, upgrade the service as root. The installer backs up the old configuration, migrates the recognized Python unit and removes the old host.py after a successful upgrade. Python is used for installation and upgrades. Node supervision and local node management run in Go.
 
 ```bash
-bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.sh) --upgrade
+bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/install.sh) --upgrade
 systemctl cat XMPlus.service
 ```
 
@@ -49,7 +49,7 @@ Press Ctrl+C to stop the foreground process. Run `systemctl start XMPlus.service
 
 ### Shared YAML configuration
 
-Custom 19 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and synchronized API keys intact. Use option 1 to change the panel key for all workers. The shared Server API client sends the key in the X-XM-Panel-Key header. Per-node management tokens stay in private registration files for fleet operations and key synchronization. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
+Custom 20 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and synchronized API keys intact. Use option 1 to change the panel key for all workers. The shared Server API client sends the key in the X-XM-Panel-Key header. Per-node management tokens stay in private registration files for fleet operations and key synchronization. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
 
 Use the shell installer with `--upgrade` when migrating from Custom 18 or earlier. Run `xmplus config-sync` to import registered nodes without re-enrolling them. New host settings start with the bundled defaults. Review any manually customized global settings from older per-node files before switching. A foreign or invalid host YAML is never overwritten. Use the menu for adding or removing registered nodes. Only registered nodes run, each in its own worker. Private routing and VLESS settings remain managed separately.
 
@@ -71,7 +71,7 @@ If a panel upgrade updated only the binary, run the shell installer with `--upgr
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.19/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.20/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |
@@ -88,7 +88,7 @@ If the initial download fails, check HTTPS access to GitHub and run the installe
 
 - XHTTP and VLESS Encryption support. Configure private VLESSDecryption values locally.
 - Optional per-node outbound and routing updates every 15 seconds. The matching panel extension is distributed separately. Set RoutingToken under each node's ControllerConfig and use an HTTPS panel URL. Leave the token empty for file-based operation.
-- Active connections keep their route during an update. Rejected changes preserve the running policy. When a node starts without access to the panel, the previous in-memory policy is unavailable. Keep essential restrictions in the base configuration.
+- Active connections keep their route during an update. Rejected changes preserve the running policy. Managed nodes persist accepted policies to /etc/XMPlus/<node-id>/outbound.json and route.json with mode 0600. The private .routing.json commit record repairs interrupted writes. Keep these files together and edit via the panel. Existing unrelated files are never adopted. Leave the global OutboundConfigPath and RouteConfigPath unset for panel-only routing.
 
 ## Build from source
 
@@ -116,4 +116,4 @@ On managed nodes the panel can display host CPU, memory, root filesystem usage, 
 
 Enabled panel outbounds except Block are tested through their actual handlers approximately every 30 seconds. The check requests an HTTPS 204 response from www.gstatic.com, with cp.cloudflare.com as a second target. Times include connection setup. Failed probes do not prove that every destination is unreachable. The panel receives only timing and health data, not browsing history.
 
-Rules can use a pool with mode fastest, backup (first healthy member in priority order) or balanced (round robin across healthy members). New connections fail closed while all members are unavailable. Existing connections are not migrated. As before, a restart without access to the panel cannot recover an in-memory routing policy. Keep essential restrictions in the base configuration.
+Rules can use a pool with mode fastest, backup (first healthy member in priority order) or balanced (round robin across healthy members). New connections fail closed while all members are unavailable. Existing connections are not migrated. Workers restore the last committed policy before the first routing poll, including the paused state. Startup still requires the node and subscription APIs.

@@ -47,6 +47,9 @@ func (c *Controller) health() string {
 	now := sample{at: time.Now()}
 	last := p.sample
 	data := map[string]any{"version": release.Tag, "xray": core.Version(), "connections": c.dispatcher.Connections.Load(), "service": int(time.Since(c.startAt).Seconds())}
+	if p.dir != "" && p.active > 0 {
+		data["storedRouting"] = p.active
+	}
 	p.mu.Lock()
 	certPath := p.certPath
 	p.mu.Unlock()
