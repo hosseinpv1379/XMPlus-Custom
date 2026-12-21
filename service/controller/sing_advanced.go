@@ -7,14 +7,16 @@ import (
 	"time"
 
 	"github.com/XMPlusDev/XMPlus/api"
+	"github.com/XMPlusDev/XMPlus/internal/livequic"
+	hy "github.com/XMPlusDev/XMPlus/internal/livequic/hysteria"
+	hy2 "github.com/XMPlusDev/XMPlus/internal/livequic/hysteria2"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/tls"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	quic "github.com/sagernet/sing-quic"
-	hy "github.com/sagernet/sing-quic/hysteria"
-	hy2 "github.com/sagernet/sing-quic/hysteria2"
+	"github.com/sagernet/sing-quic/hysteria"
 	"github.com/sagernet/sing/common/auth"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -39,12 +41,11 @@ func (h advancedHandler) NewPacketConnectionEx(ctx context.Context, c N.PacketCo
 }
 
 type quicService interface {
-	UpdateUsers([]string, []string)
 	Start(net.PacketConn) error
 	Close() error
 }
 
-func startAdvanced(scope *adapter.Scope, logger log.ContextLogger, router *singRouter, ip string, ports []int, o api.SingOptions, t option.InboundTLSOptions, users []option.HysteriaUser) error {
+func startQUIC(scope *adapter.Scope, logger log.ContextLogger, router *singRouter, ip string, ports []int, o api.SingOptions, t option.InboundTLSOptions, users *livequic.Users[string]) error {
 	ctx := scope.Context()
 	cfg, err := tls.NewServer(ctx, logger, t)
 	if err != nil {
@@ -57,10 +58,15 @@ func startAdvanced(scope *adapter.Scope, logger log.ContextLogger, router *singR
 	handler := advancedHandler{router, o.Protocol}
 	q := o.QUIC
 	opts := quic.QUICOptions{IdleTimeout: time.Duration(q.Idle) * time.Second, KeepAlivePeriod: time.Duration(q.Keep) * time.Second, StreamReceiveWindow: uint64(q.Stream) << 20, ConnectionReceiveWindow: uint64(q.Connection) << 20, MaxConcurrentStreams: q.Streams, InitialPacketSize: q.Packet, DisablePathMTUDiscovery: q.NoPMTU}
-	send, receive := uint64(o.Up)*hy.MbpsToBps, uint64(o.Down)*hy.MbpsToBps
+	send, receive := uint64(o.Up)*hysteria.MbpsToBps, uint64(o.Down)*hysteria.MbpsToBps
 	var srv quicService
 	if o.Protocol == "hysteria" {
-		srv, err = hy.NewService[string](hy.ServiceOptions{Context: ctx, Logger: logger, TLSConfig: cfg, Handler: handler, QUICOptions: opts, UDPTimeout: C.UDPTimeout, SendBPS: send, ReceiveBPS: receive, XPlusPassword: o.Obfs})
+		service, e := hy.NewService[string](hy.ServiceOptions{Context: ctx, Logger: logger, TLSConfig: cfg, Handler: handler, QUICOptions: opts, UDPTimeout: C.UDPTimeout, SendBPS: send, ReceiveBPS: receive, XPlusPassword: o.Obfs})
+		if e != nil {
+			return e
+		}
+		service.Users = users
+		srv = service
 	} else {
 		var mask http.Handler
 		if o.Proxy != "" {
@@ -81,16 +87,13 @@ func startAdvanced(scope *adapter.Scope, logger log.ContextLogger, router *singR
 		if o.BBR != "" {
 			send, receive = 0, 0
 		}
-		srv, err = hy2.NewService[string](hy2.ServiceOptions{Context: ctx, Logger: logger, TLSConfig: cfg, Handler: handler, QUICOptions: opts, UDPTimeout: C.UDPTimeout, SendBPS: send, ReceiveBPS: receive, SalamanderPassword: o.Obfs, BBRProfile: o.BBR, IgnoreClientBandwidth: o.Ignore, MasqueradeHandler: mask})
+		service, e := hy2.NewService[string](hy2.ServiceOptions{Context: ctx, Logger: logger, TLSConfig: cfg, Handler: handler, QUICOptions: opts, UDPTimeout: C.UDPTimeout, SendBPS: send, ReceiveBPS: receive, SalamanderPassword: o.Obfs, BBRProfile: o.BBR, IgnoreClientBandwidth: o.Ignore, MasqueradeHandler: mask})
+		if e != nil {
+			return e
+		}
+		service.Users = users
+		srv = service
 	}
-	if err != nil {
-		return err
-	}
-	names, passwords := make([]string, len(users)), make([]string, len(users))
-	for i, u := range users {
-		names[i], passwords[i] = u.Name, u.AuthString
-	}
-	srv.UpdateUsers(names, passwords)
 	socket, err := listenHops(ip, ports)
 	if err != nil {
 		return err

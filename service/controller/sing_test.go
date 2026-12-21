@@ -123,14 +123,19 @@ func TestSingRoundTrip(t *testing.T) {
 				defer scope.Close()
 				opts := option.ServerOptions{Server: "127.0.0.1", ServerPort: uint16(port)}
 				tls := option.OutboundTLSOptionsContainer{TLS: &option.OutboundTLSOptions{Enabled: true, ServerName: "test.example", CertificatePath: dir + "/cert"}}
-				var client adapter.Outbound
-				if proto == "hysteria" {
-					client, err = hysteria.NewOutbound(ctx, nil, logger, "test", option.HysteriaOutboundOptions{ServerPorts: hops, HopInterval: badoption.Duration(5 * time.Second), ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, AuthString: users[0].UUID, Obfs: o.Obfs})
-				} else {
-					client, err = hysteria2.NewOutbound(ctx, nil, logger, "test", option.Hysteria2OutboundOptions{ServerPorts: hops, HopInterval: badoption.Duration(5 * time.Second), BBRProfile: o.BBR, ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, Password: users[0].UUID, Obfs: &option.Hysteria2Obfs{Type: "salamander", Password: o.Obfs}})
+				newClient := func(password string) adapter.Outbound {
+					var err error
+					var client adapter.Outbound
+					if proto == "hysteria" {
+						client, err = hysteria.NewOutbound(ctx, nil, logger, "test", option.HysteriaOutboundOptions{ServerPorts: hops, HopInterval: badoption.Duration(5 * time.Second), ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, AuthString: password, Obfs: o.Obfs})
+					} else {
+						client, err = hysteria2.NewOutbound(ctx, nil, logger, "test", option.Hysteria2OutboundOptions{ServerPorts: hops, HopInterval: badoption.Duration(5 * time.Second), BBRProfile: o.BBR, ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, Password: password, Obfs: &option.Hysteria2Obfs{Type: "salamander", Password: o.Obfs}})
+					}
+					check(t, err)
+					check(t, scope.Start("client", client.(adapter.Lifecycle), adapter.StartStateInitialize))
+					return client
 				}
-				check(t, err)
-				check(t, scope.Start("client", client.(adapter.Lifecycle), adapter.StartStateInitialize))
+				client := newClient(users[0].UUID)
 				for _, a := range []net.Addr{target.Addr(), udp.LocalAddr()} {
 					conn, e := client.DialContext(ctx, a.Network(), M.SocksaddrFromNet(a))
 					check(t, e)
@@ -140,6 +145,45 @@ func TestSingRoundTrip(t *testing.T) {
 					data := make([]byte, 5)
 					_, e = io.ReadFull(conn, data)
 					check(t, e)
+					if a.Network() == "tcp" {
+						users = append(users, api.SubscriptionInfo{UID: 2, Email: "new@example.org", UUID: "dc64f7e0-96ab-4743-8a26-98c05298a222"})
+						var second net.Conn
+						for _, change := range []string{"purchase", "renewal", "removal"} {
+							switch change {
+							case "renewal":
+								users[1].SpeedLimit = 2000000
+							case "removal":
+								users = users[:1]
+							}
+							check(t, c.syncSing(true))
+							if change == "purchase" {
+								second, e = newClient(users[1].UUID).DialContext(ctx, "tcp", M.SocksaddrFromNet(a))
+								check(t, e)
+								defer second.Close()
+								second.SetDeadline(time.Now().Add(3 * time.Second))
+							}
+							if change != "removal" {
+								_, e = second.Write([]byte("world"))
+								check(t, e)
+								_, e = io.ReadFull(second, data)
+								check(t, e)
+								if string(data) != "world" {
+									t.Fatal("new subscription echo mismatch")
+								}
+							} else {
+								second.Write([]byte("world"))
+								if _, e = second.Read(data); e == nil {
+									t.Fatal("removed subscription still active")
+								}
+							}
+							if _, e = conn.Write([]byte("hello")); e != nil {
+								t.Fatalf("%s interrupted write: %v", change, e)
+							}
+							if _, e = io.ReadFull(conn, data); e != nil || string(data) != "hello" {
+								t.Fatalf("%s interrupted echo: %v", change, e)
+							}
+						}
+					}
 					if advanced && a.Network() == "tcp" {
 						conn.SetDeadline(time.Now().Add(11 * time.Second))
 						time.Sleep(6 * time.Second)
@@ -155,7 +199,7 @@ func TestSingRoundTrip(t *testing.T) {
 				}
 				for _, dir := range []string{"uplink", "downlink"} {
 					counter := c.stm.GetCounter("user>>>" + c.buildUserTag(&users[0]) + ">>>traffic>>>" + dir)
-					if counter == nil || counter.Value() != map[bool]int64{true: 15, false: 10}[advanced] {
+					if counter == nil || counter.Value() != map[bool]int64{true: 30, false: 25}[advanced] {
 						t.Fatalf("incorrect %s accounting", dir)
 					}
 				}
