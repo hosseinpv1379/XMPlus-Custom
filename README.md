@@ -8,9 +8,17 @@ The same process runs Xray and [sing-box 1.14.10](https://github.com/SagerNet/si
 
 Each subscription UUID authenticates its own sessions. Both cores share the node's routing, rate limits, IP limits and traffic counters. Changes to the user list restart the affected QUIC listeners and clients reconnect. Use the singbox subscription for automatic selection across compatible protocols.
 
+### Advanced UDP options
+
+Port hopping accepts comma-separated UDP ports and inclusive ranges (2 to 512 distinct ports per listener). Keep the primary UDP port for fixed-port clients and allow every configured port through the firewall. The process binds each port and shares one QUIC session handler. It does not modify firewall rules. A fixed interval of at least five seconds works with both versions. Hysteria2 also supports a random interval.
+
+Both versions support QUIC idle and keepalive timers, receive windows, stream limits, packet size and path MTU discovery settings. Hysteria2 supports standard, conservative and aggressive BBR profiles. Selecting BBR removes fixed protocol bandwidth from generated profiles. Enable Ignore client bandwidth with BBR to force BBR for clients that request a fixed rate. With fixed rates the same switch requires a client bandwidth request. XMPlus account limits remain active.
+
+Masquerade Proxy forwards GET and HEAD requests to a configured public HTTP or HTTPS website. Use an origin you control. The proxy strips credentials and cookies. Use the singbox subscription to retain all client settings.
+
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -21,7 +29,7 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/install.sh -o "$f"; echo "0c55d68b7a47339b884d816193dbc8c8de2a1358b6ef7b56e817707c7ec84e36  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/install.sh -o "$f"; echo "7638d1ff67f8c61bc24f19b9c0c65b67aaeb284f79b115421bb5eec11a31ef8c  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
@@ -39,7 +47,7 @@ Installation finishes without reading input or opening a menu. Run `xmplus` as r
 On a configured VPS, upgrade the service as root. The installer backs up the old configuration, migrates the recognized Python unit and removes the old host.py after a successful upgrade. Python is used for installation and upgrades. Node supervision and local node management run in Go.
 
 ```bash
-bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/install.sh) --upgrade
+bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/install.sh) --upgrade
 systemctl cat XMPlus.service
 ```
 
@@ -77,7 +85,7 @@ If a panel upgrade updated only the binary, run the shell installer with `--upgr
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.25/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.26/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |

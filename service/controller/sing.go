@@ -113,6 +113,10 @@ func (c *Controller) startSing(p api.SmartPort) (*adapter.Scope, error) {
 	if p.Security != "tls" || c.config.CertConfig == nil || p.Port < 1 || p.Port > 65535 || proto == "" || o.Protocol != proto || o.Up < 1 || o.Down < 1 || o.Up > 100000 || o.Down > 100000 || len(o.Obfs) > 256 || len(o.Masquerade) > 4096 || proto == "hysteria" && o.Masquerade != "" {
 		return nil, errors.New("invalid sing-box settings or missing TLS")
 	}
+	ports, err := listenerPorts(p.Port, o)
+	if err != nil {
+		return nil, err
+	}
 	mode, domain := n.CertMode, n.CertDomain
 	if n.TLSType != "tls" || mode == "" || mode == "none" {
 		mode, domain = "file", p.SNI
@@ -152,6 +156,13 @@ func (c *Controller) startSing(p api.SmartPort) (*adapter.Scope, error) {
 	logger := log.NewNOPFactory().Logger()
 	scope := adapter.NewScope(context.Background(), logger)
 	router := &singRouter{dispatcher: c.dispatcher, tag: c.Tag}
+	if o.Ports != "" || o.Proxy != "" || o.QUIC != (api.SingQUIC{}) || o.Ignore || o.BBR != "" {
+		if err := startAdvanced(scope, logger, router, n.ListenIP, ports, o, *tls.TLS, v1.Users); err != nil {
+			_ = scope.Close()
+			return nil, err
+		}
+		return scope, nil
+	}
 	var in adapter.Inbound
 	if proto == "hysteria" {
 		in, err = hysteria.NewInbound(scope.Context(), router, logger, c.Tag, v1)

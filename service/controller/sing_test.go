@@ -23,6 +23,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/hysteria"
 	"github.com/sagernet/sing-box/protocol/hysteria2"
+	"github.com/sagernet/sing/common/json/badoption"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/features/routing"
@@ -67,86 +68,115 @@ func TestSingRoundTrip(t *testing.T) {
 			udp.WriteTo(b[:n], a)
 		}
 	}()
-	for _, proto := range []string{"hysteria", "hysteria2"} {
-		t.Run(proto, func(t *testing.T) {
-			l, err := net.ListenPacket("udp", "127.0.0.1:0")
-			check(t, err)
-			port := l.LocalAddr().(*net.UDPAddr).Port
-			l.Close()
-			o := api.SingOptions{Protocol: proto, Up: 100, Down: 100, Obfs: "demo-obfs"}
-			if proto == "hysteria2" {
-				o.Masquerade = "Welcome"
-			}
-			node := &api.NodeInfo{NodeType: "Vless", Port: strconv.Itoa(port), ListenIP: "127.0.0.1", Transport: "tcp", SmartPorts: []api.SmartPort{{Kind: proto + "-udp:secure", Port: port, Security: "tls", SNI: "test.example", Sing: o}}}
-			in, err := InboundBuilder(cfg, node, "in")
-			check(t, err)
-			out, err := OutboundBuilder(cfg, node, "direct")
-			check(t, err)
-			local, err := (&conf.FreedomConfig{FinalRules: []*conf.FreedomFinalRuleConfig{{Action: "allow", IP: &conf.StringList{"127.0.0.1/32"}}}}).Build()
-			check(t, err)
-			out.ProxySettings = serial.ToTypedMessage(local)
-			server := instance(t, in, out)
-			users := []api.SubscriptionInfo{{UID: 1, Email: "node@example.org", UUID: "dc64f7e0-96ab-4743-8a26-98c05298a111", DeviceLimit: 1, SpeedLimit: 10000000}}
-			c := &Controller{config: cfg, nodeInfo: node, Tag: "in", subscriptionList: &users, dispatcher: server.GetFeature(routing.DispatcherType()).(*xdispatcher.DefaultDispatcher), stm: server.GetFeature(stats.ManagerType()).(stats.Manager)}
-			check(t, c.AddInboundLimiter("in", 0, &users, nil))
-			if proto == "hysteria2" {
-				node.NodeType, node.Transport, node.TLSType, node.CertMode, node.CertDomain, node.Sing = proto, "udp", "tls", "file", "test.example", o
-				node.SmartPorts = nil
-			}
-			check(t, c.syncSing(false))
-			defer c.stopSing()
-			logger := log.NewNOPFactory().Logger()
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-			defer cancel()
-			scope := adapter.NewScope(ctx, logger)
-			defer scope.Close()
-			opts := option.ServerOptions{Server: "127.0.0.1", ServerPort: uint16(port)}
-			tls := option.OutboundTLSOptionsContainer{TLS: &option.OutboundTLSOptions{Enabled: true, ServerName: "test.example", CertificatePath: dir + "/cert"}}
-			var client adapter.Outbound
-			if proto == "hysteria" {
-				client, err = hysteria.NewOutbound(ctx, nil, logger, "test", option.HysteriaOutboundOptions{ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, AuthString: users[0].UUID, Obfs: o.Obfs})
-			} else {
-				client, err = hysteria2.NewOutbound(ctx, nil, logger, "test", option.Hysteria2OutboundOptions{ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, Password: users[0].UUID, Obfs: &option.Hysteria2Obfs{Type: "salamander", Password: o.Obfs}})
-			}
-			check(t, err)
-			check(t, scope.Start("client", client.(adapter.Lifecycle), adapter.StartStateInitialize))
-			for _, a := range []net.Addr{target.Addr(), udp.LocalAddr()} {
-				conn, e := client.DialContext(ctx, a.Network(), M.SocksaddrFromNet(a))
-				check(t, e)
-				conn.SetDeadline(time.Now().Add(4 * time.Second))
-				_, e = conn.Write([]byte("hello"))
-				check(t, e)
-				data := make([]byte, 5)
-				_, e = io.ReadFull(conn, data)
-				check(t, e)
-				conn.Close()
-				if string(data) != "hello" {
-					t.Fatal("echo mismatch")
+	for _, advanced := range []bool{false, true} {
+		for _, proto := range []string{"hysteria", "hysteria2"} {
+			t.Run(proto, func(t *testing.T) {
+				l, err := net.ListenPacket("udp", "127.0.0.1:0")
+				check(t, err)
+				port := l.LocalAddr().(*net.UDPAddr).Port
+				o := api.SingOptions{Protocol: proto, Up: 100, Down: 100, Obfs: "demo-obfs"}
+				if proto == "hysteria2" {
+					o.Masquerade = "Welcome"
 				}
-			}
-			for _, dir := range []string{"uplink", "downlink"} {
-				counter := c.stm.GetCounter("user>>>" + c.buildUserTag(&users[0]) + ">>>traffic>>>" + dir)
-				if counter == nil || counter.Value() != 10 {
-					t.Fatalf("incorrect %s accounting", dir)
+				var hops []string
+				if advanced {
+					extra, e := net.ListenPacket("udp", "127.0.0.1:0")
+					check(t, e)
+					alt := strconv.Itoa(extra.LocalAddr().(*net.UDPAddr).Port)
+					extra.Close()
+					o.Ports = strconv.Itoa(port) + "," + alt
+					o.Interval = 5
+					hops = []string{strconv.Itoa(port) + ":" + strconv.Itoa(port), alt + ":" + alt}
+					o.QUIC = api.SingQUIC{Idle: 45, Keep: 4, Stream: 4, Connection: 12, Packet: 1250, Streams: 50, NoPMTU: true}
+					if proto == "hysteria2" {
+						o.BBR = "conservative"
+						o.Ignore = true
+						o.MaxInterval = 6
+						o.Masquerade = ""
+						o.Proxy = "https://example.org"
+						o.Rewrite = true
+					}
 				}
-			}
-			if bucket, limited, _ := c.dispatcher.Limiter.GetUserBucket(c.Tag, c.buildUserTag(&users[0]), "127.0.0.1"); !limited || bucket == nil {
-				t.Fatal("missing user rate limit")
-			}
-			if _, _, reject := c.dispatcher.Limiter.GetUserBucket(c.Tag, c.buildUserTag(&users[0]), "192.0.2.1"); !reject {
-				t.Fatal("shared device limit ignored")
-			}
-			users = nil
-			check(t, c.syncSing(true))
-			denied, e := client.DialContext(ctx, "tcp", M.SocksaddrFromNet(target.Addr()))
-			if e == nil {
-				defer denied.Close()
-				denied.SetDeadline(time.Now().Add(time.Second))
-				denied.Write([]byte("x"))
-				if _, e = denied.Read(make([]byte, 1)); e == nil {
-					t.Fatal("revoked session still active")
+				l.Close()
+				node := &api.NodeInfo{NodeType: "Vless", Port: strconv.Itoa(port), ListenIP: "127.0.0.1", Transport: "tcp", SmartPorts: []api.SmartPort{{Kind: proto + "-udp:secure", Port: port, Security: "tls", SNI: "test.example", Sing: o}}}
+				in, err := InboundBuilder(cfg, node, "in")
+				check(t, err)
+				out, err := OutboundBuilder(cfg, node, "direct")
+				check(t, err)
+				local, err := (&conf.FreedomConfig{FinalRules: []*conf.FreedomFinalRuleConfig{{Action: "allow", IP: &conf.StringList{"127.0.0.1/32"}}}}).Build()
+				check(t, err)
+				out.ProxySettings = serial.ToTypedMessage(local)
+				server := instance(t, in, out)
+				users := []api.SubscriptionInfo{{UID: 1, Email: "node@example.org", UUID: "dc64f7e0-96ab-4743-8a26-98c05298a111", DeviceLimit: 1, SpeedLimit: 10000000}}
+				c := &Controller{config: cfg, nodeInfo: node, Tag: "in", subscriptionList: &users, dispatcher: server.GetFeature(routing.DispatcherType()).(*xdispatcher.DefaultDispatcher), stm: server.GetFeature(stats.ManagerType()).(stats.Manager)}
+				check(t, c.AddInboundLimiter("in", 0, &users, nil))
+				if proto == "hysteria2" {
+					node.NodeType, node.Transport, node.TLSType, node.CertMode, node.CertDomain, node.Sing = proto, "udp", "tls", "file", "test.example", o
+					node.SmartPorts = nil
 				}
-			}
-		})
+				check(t, c.syncSing(false))
+				defer c.stopSing()
+				logger := log.NewNOPFactory().Logger()
+				ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+				defer cancel()
+				scope := adapter.NewScope(ctx, logger)
+				defer scope.Close()
+				opts := option.ServerOptions{Server: "127.0.0.1", ServerPort: uint16(port)}
+				tls := option.OutboundTLSOptionsContainer{TLS: &option.OutboundTLSOptions{Enabled: true, ServerName: "test.example", CertificatePath: dir + "/cert"}}
+				var client adapter.Outbound
+				if proto == "hysteria" {
+					client, err = hysteria.NewOutbound(ctx, nil, logger, "test", option.HysteriaOutboundOptions{ServerPorts: hops, HopInterval: badoption.Duration(5 * time.Second), ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, AuthString: users[0].UUID, Obfs: o.Obfs})
+				} else {
+					client, err = hysteria2.NewOutbound(ctx, nil, logger, "test", option.Hysteria2OutboundOptions{ServerPorts: hops, HopInterval: badoption.Duration(5 * time.Second), BBRProfile: o.BBR, ServerOptions: opts, OutboundTLSOptionsContainer: tls, UpMbps: 100, DownMbps: 100, Password: users[0].UUID, Obfs: &option.Hysteria2Obfs{Type: "salamander", Password: o.Obfs}})
+				}
+				check(t, err)
+				check(t, scope.Start("client", client.(adapter.Lifecycle), adapter.StartStateInitialize))
+				for _, a := range []net.Addr{target.Addr(), udp.LocalAddr()} {
+					conn, e := client.DialContext(ctx, a.Network(), M.SocksaddrFromNet(a))
+					check(t, e)
+					conn.SetDeadline(time.Now().Add(4 * time.Second))
+					_, e = conn.Write([]byte("hello"))
+					check(t, e)
+					data := make([]byte, 5)
+					_, e = io.ReadFull(conn, data)
+					check(t, e)
+					if advanced && a.Network() == "tcp" {
+						conn.SetDeadline(time.Now().Add(11 * time.Second))
+						time.Sleep(6 * time.Second)
+						_, e = conn.Write([]byte("hello"))
+						check(t, e)
+						_, e = io.ReadFull(conn, data)
+						check(t, e)
+					}
+					conn.Close()
+					if string(data) != "hello" {
+						t.Fatal("echo mismatch")
+					}
+				}
+				for _, dir := range []string{"uplink", "downlink"} {
+					counter := c.stm.GetCounter("user>>>" + c.buildUserTag(&users[0]) + ">>>traffic>>>" + dir)
+					if counter == nil || counter.Value() != map[bool]int64{true: 15, false: 10}[advanced] {
+						t.Fatalf("incorrect %s accounting", dir)
+					}
+				}
+				if bucket, limited, _ := c.dispatcher.Limiter.GetUserBucket(c.Tag, c.buildUserTag(&users[0]), "127.0.0.1"); !limited || bucket == nil {
+					t.Fatal("missing user rate limit")
+				}
+				if _, _, reject := c.dispatcher.Limiter.GetUserBucket(c.Tag, c.buildUserTag(&users[0]), "192.0.2.1"); !reject {
+					t.Fatal("shared device limit ignored")
+				}
+				users = nil
+				check(t, c.syncSing(true))
+				denied, e := client.DialContext(ctx, "tcp", M.SocksaddrFromNet(target.Addr()))
+				if e == nil {
+					defer denied.Close()
+					denied.SetDeadline(time.Now().Add(time.Second))
+					denied.Write([]byte("x"))
+					if _, e = denied.Read(make([]byte, 1)); e == nil {
+						t.Fatal("revoked session still active")
+					}
+				}
+			})
+		}
 	}
 }

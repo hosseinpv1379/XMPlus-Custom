@@ -31,12 +31,30 @@ func HTTPHeader(path, host string) json.RawMessage {
 	return header
 }
 
+type SingQUIC struct {
+	Idle       int  `json:"idleTimeout"`
+	Keep       int  `json:"keepAlive"`
+	Stream     int  `json:"streamWindow"`
+	Connection int  `json:"connectionWindow"`
+	Streams    int  `json:"maxStreams"`
+	Packet     int  `json:"initialPacketSize"`
+	NoPMTU     bool `json:"disablePathMTUDiscovery"`
+}
+
 type SingOptions struct {
-	Protocol   string `json:"protocol"`
-	Up         int    `json:"upMbps"`
-	Down       int    `json:"downMbps"`
-	Obfs       string `json:"obfs"`
-	Masquerade string `json:"masquerade"`
+	Ports       string   `json:"hopPorts"`
+	Interval    int      `json:"hopInterval"`
+	MaxInterval int      `json:"hopIntervalMax"`
+	BBR         string   `json:"bbrProfile"`
+	Ignore      bool     `json:"ignoreClientBandwidth"`
+	Proxy       string   `json:"masqueradeProxy"`
+	Rewrite     bool     `json:"rewriteHost"`
+	QUIC        SingQUIC `json:"quic"`
+	Protocol    string   `json:"protocol"`
+	Up          int      `json:"upMbps"`
+	Down        int      `json:"downMbps"`
+	Obfs        string   `json:"obfs"`
+	Masquerade  string   `json:"masquerade"`
 }
 
 type SmartPort struct {
