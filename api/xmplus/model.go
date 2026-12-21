@@ -130,6 +130,7 @@ type IllegalItem struct {
 }
 
 type networkSettings struct {
+	Sing          api.SingOptions `json:"singBox"`
 	SmartPorts    []api.SmartPort `json:"smartPorts"`
 	ProxyProtocol bool            `json:"acceptProxyProtocol"`
 	Path          string          `json:"path"`

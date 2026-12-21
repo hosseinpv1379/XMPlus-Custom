@@ -31,19 +31,29 @@ func HTTPHeader(path, host string) json.RawMessage {
 	return header
 }
 
+type SingOptions struct {
+	Protocol   string `json:"protocol"`
+	Up         int    `json:"upMbps"`
+	Down       int    `json:"downMbps"`
+	Obfs       string `json:"obfs"`
+	Masquerade string `json:"masquerade"`
+}
+
 type SmartPort struct {
-	Security   string `json:"security,omitempty"`
-	Host       string `json:"host,omitempty"`
-	SNI        string `json:"sni,omitempty"`
-	Dest       string `json:"dest,omitempty"`
-	PrivateKey string `json:"privateKey,omitempty"`
-	ShortID    string `json:"shortId,omitempty"`
-	Kind       string `json:"kind"`
-	Port       int    `json:"port"`
-	Path       string `json:"path,omitempty"`
+	Sing       SingOptions `json:"singBox,omitempty"`
+	Security   string      `json:"security,omitempty"`
+	Host       string      `json:"host,omitempty"`
+	SNI        string      `json:"sni,omitempty"`
+	Dest       string      `json:"dest,omitempty"`
+	PrivateKey string      `json:"privateKey,omitempty"`
+	ShortID    string      `json:"shortId,omitempty"`
+	Kind       string      `json:"kind"`
+	Port       int         `json:"port"`
+	Path       string      `json:"path,omitempty"`
 }
 
 type NodeInfo struct {
+	Sing                 SingOptions
 	SmartListener        bool
 	SmartPorts           []SmartPort
 	NodeType             string

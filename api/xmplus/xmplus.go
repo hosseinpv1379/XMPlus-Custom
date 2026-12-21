@@ -488,6 +488,13 @@ func (c *APIClient) parseNodeResponse(s *serverConfig) (*api.NodeInfo, error) {
 	}
 
 	NodeType := s.Type
+	if proto := s.NetworkSettings.Sing.Protocol; proto != "" {
+		if (proto != "hysteria" && proto != "hysteria2") || s.Security != "tls" {
+			return nil, fmt.Errorf("invalid sing-box protocol or security")
+		}
+		NodeType = proto
+		transportProtocol = "udp"
+	}
 	if NodeType == "Shadowsocks" && transportProtocol != "tcp" {
 		//NodeType = "Shadowsocks-Plugin"
 		return nil, errors.New("Shadowsocks-Plugin is deprecated in this version of XMPlus backend")
@@ -525,6 +532,7 @@ func (c *APIClient) parseNodeResponse(s *serverConfig) (*api.NodeInfo, error) {
 	}
 
 	nodeInfo := &api.NodeInfo{
+		Sing:                 s.NetworkSettings.Sing,
 		SmartPorts:           s.NetworkSettings.SmartPorts,
 		NodeType:             NodeType,
 		NodeID:               c.NodeID,

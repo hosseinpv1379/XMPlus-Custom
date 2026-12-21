@@ -24,6 +24,7 @@ import (
 )
 
 type Controller struct {
+	sing             singListeners
 	smart            map[api.SmartPort]string
 	panel            routingSync
 	server           *core.Instance
@@ -142,6 +143,15 @@ func (c *Controller) Start() error {
 	}
 
 	c.syncSmart(nil, nil)
+	if err := c.syncSing(false); err != nil {
+		if isSing(c.nodeInfo.NodeType) {
+			c.stopSing()
+			c.stopSmart()
+			c.stopRouting()
+			return err
+		}
+		log.Print(err)
+	}
 	// Add periodic tasks
 	c.tasks = append(c.tasks,
 		periodicTask{
@@ -179,6 +189,10 @@ func (c *Controller) Start() error {
 
 // Close implement the Close() function of the service interface
 func (c *Controller) Close() error {
+	c.sing.Lock()
+	c.sing.closed = true
+	c.sing.Unlock()
+	defer c.stopSing()
 	c.stopRouting()
 	for i := range c.tasks {
 		if c.tasks[i].Periodic != nil {
@@ -261,6 +275,7 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		if !reflect.DeepEqual(c.nodeInfo, newNodeInfo) {
 			// Remove old tag
 			c.stopSmart()
+			c.stopSing()
 			oldTag := c.Tag
 			err := c.removeOldTag(oldTag)
 			if err != nil {
@@ -356,9 +371,11 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 				for i, u := range deleted {
 					deletedEmail[i] = fmt.Sprintf("%s|%s|%d", c.Tag, u.Email, u.UID)
 				}
-				err := c.removeInboundSubscriptions(deletedEmail, c.Tag)
-				if err != nil {
-					log.Print(err)
+				if !isSing(c.nodeInfo.NodeType) {
+					err := c.removeInboundSubscriptions(deletedEmail, c.Tag)
+					if err != nil {
+						log.Print(err)
+					}
 				}
 			}
 			if len(added) > 0 {
@@ -375,6 +392,9 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 	}
 	c.subscriptionList = newSubscriptionInfo
 	c.syncSmart(deleted, added)
+	if err := c.syncSing(len(deleted)+len(added) > 0); err != nil {
+		log.Print(err)
+	}
 	return nil
 }
 
@@ -438,6 +458,9 @@ func (c *Controller) addNewRelayTag(newRelayNodeInfo *api.RelayNodeInfo, subscri
 }
 
 func (c *Controller) removeOldTag(oldTag string) (err error) {
+	if isSing(c.nodeInfo.NodeType) {
+		return c.removeOutbound(oldTag)
+	}
 	err = c.removeInbound(oldTag)
 	if err != nil {
 		return err
@@ -451,13 +474,15 @@ func (c *Controller) removeOldTag(oldTag string) (err error) {
 
 func (c *Controller) addNewTag(newNodeInfo *api.NodeInfo) (err error) {
 	if newNodeInfo.NodeType != "Shadowsocks-Plugin" {
-		inboundConfig, err := InboundBuilder(c.config, newNodeInfo, c.Tag)
-		if err != nil {
-			return err
-		}
-		err = c.addInbound(inboundConfig)
-		if err != nil {
-			return err
+		if !isSing(newNodeInfo.NodeType) {
+			inboundConfig, err := InboundBuilder(c.config, newNodeInfo, c.Tag)
+			if err != nil {
+				return err
+			}
+			err = c.addInbound(inboundConfig)
+			if err != nil {
+				return err
+			}
 		}
 		outBoundConfig, err := OutboundBuilder(c.config, newNodeInfo, c.Tag)
 		if err != nil {
@@ -474,6 +499,8 @@ func (c *Controller) addNewTag(newNodeInfo *api.NodeInfo) (err error) {
 func (c *Controller) addNewSubscription(subscriptionInfo *[]api.SubscriptionInfo, nodeInfo *api.NodeInfo) (err error) {
 	subscriptions := make([]*protocol.User, 0)
 	switch nodeInfo.NodeType {
+	case "hysteria", "hysteria2":
+		return nil
 	case "Vless":
 		subscriptions = c.buildVlessUser(subscriptionInfo, nodeInfo.Flow)
 	case "Vmess":

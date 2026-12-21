@@ -268,22 +268,10 @@ func pushIP(inboundInfo *InboundInfo, uniqueKey string, ipMap *map[string]int) {
 }
 
 // determineRate returns the minimum non-zero rate
-func determineRate(nodeLimit, SubscriptionLimit uint64) (limit uint64) {
-	if nodeLimit == 0 || SubscriptionLimit == 0 {
-		if nodeLimit > SubscriptionLimit {
-			return SubscriptionLimit
-		} else if nodeLimit < SubscriptionLimit {
-			return nodeLimit
-		} else {
-			return 0
-		}
-	} else {
-		if nodeLimit > SubscriptionLimit {
-			return SubscriptionLimit
-		} else if nodeLimit < SubscriptionLimit {
-			return nodeLimit
-		} else {
-			return SubscriptionLimit
-		}
+func determineRate(nodeLimit, userLimit uint64) uint64 {
+	// Zero means unbounded for that side only.
+	if nodeLimit == 0 || (userLimit > 0 && userLimit < nodeLimit) {
+		return userLimit
 	}
+	return nodeLimit
 }

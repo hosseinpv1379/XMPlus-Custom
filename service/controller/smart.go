@@ -24,9 +24,8 @@ type smartHandler struct {
 func (h *smartHandler) GetInbound() proxy.Inbound { return h.getter.GetInbound() }
 func (h *smartHandler) Tag() string               { return h.name }
 
-// Three protocols with seven transports plus two Shadowsocks TCP modes.
-// One of the 23 combinations is always the primary listener.
-const maxSmartPorts = 22
+// 23 Xray combinations plus two sing-box listeners, excluding the primary.
+const maxSmartPorts = 24
 
 var smartProtocols = map[string]string{
 	"vmess": "Vmess", "vless": "Vless", "trojan": "Trojan", "shadowsocks": "Shadowsocks",
@@ -35,7 +34,7 @@ var smartProtocols = map[string]string{
 func smartNode(parent *api.NodeInfo, p api.SmartPort) (*api.NodeInfo, error) {
 	proto, net, ok := strings.Cut(p.Kind, "-")
 	typ := smartProtocols[proto]
-	if !ok || typ == "" || smartProtocols[strings.ToLower(parent.NodeType)] == "" || p.Port < 1 || p.Port > 65535 || strconv.Itoa(p.Port) == parent.Port || strings.Contains(parent.Port, "-") {
+	if !ok || typ == "" || (smartProtocols[strings.ToLower(parent.NodeType)] == "" && !isSing(parent.NodeType)) || p.Port < 1 || p.Port > 65535 || (strconv.Itoa(p.Port) == parent.Port && (!isSing(parent.NodeType) || strings.HasPrefix(net, "kcp"))) || strings.Contains(parent.Port, "-") {
 		return nil, fmt.Errorf("invalid Smart port or protocol")
 	}
 	// The suffix prevents older nodes from accepting an override as inherited security.
@@ -198,6 +197,9 @@ func (c *Controller) syncSmart(deleted, added []api.SubscriptionInfo) {
 	wanted := make(map[api.SmartPort]*api.NodeInfo)
 	seen := make(map[int]bool)
 	for _, p := range ports {
+		if singKind(p) != "" {
+			continue
+		}
 		if seen[p.Port] {
 			log.Printf("duplicate Smart port %d", p.Port)
 			continue
