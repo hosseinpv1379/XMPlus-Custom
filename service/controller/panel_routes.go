@@ -54,7 +54,7 @@ var outboundFields = map[string]string{
 	"trojan":      "address port password servers",
 	"shadowsocks": "address port method password servers",
 	"vmess":       "address port id security vnext",
-	"wireguard":   "secretKey address peers mtu reserved noKernelTun domainStrategy",
+	"wireguard":   "secretKey address peers mtu reserved noKernelTun domainStrategy engine interface",
 }
 
 // Limit the panel to network configuration. Never load local files, invoke
@@ -175,18 +175,17 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 		if len(o.Settings) == 0 {
 			o.Settings = json.RawMessage("{}")
 		}
-		if !allowedFields(o.Settings, fields) || !validEndpoints(o.Protocol, o.Settings) {
+		if !allowedFields(o.Settings, fields) {
 			return nil, bad
 		}
-		if o.Protocol == "wireguard" {
-			var wg map[string]any
-			if json.Unmarshal(o.Settings, &wg) != nil {
-				return nil, bad
-			}
-			wg["noKernelTun"] = true
-			o.Settings, _ = json.Marshal(wg)
-		}
 		cfg := conf.OutboundDetourConfig{Tag: fmt.Sprintf("panel-%d-%s", c.clientInfo.NodeID, o.Tag), Protocol: o.Protocol, Settings: &o.Settings}
+		if o.Protocol == "wireguard" {
+			if e := configureWireGuard(&cfg, len(o.Stream) > 0, kernelReady, nativeReady); e != nil {
+				return nil, fmt.Errorf("%s-%d", e, i+1)
+			}
+		} else if !validEndpoints(o.Protocol, o.Settings) {
+			return nil, bad
+		}
 		if len(o.Stream) > 0 {
 			if !allowedFields(o.Stream, "network security tlsSettings realitySettings tcpSettings wsSettings xhttpSettings grpcSettings httpupgradeSettings") || json.Unmarshal(o.Stream, &cfg.StreamSetting) != nil {
 				return nil, bad
