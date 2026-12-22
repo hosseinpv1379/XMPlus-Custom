@@ -16,6 +16,12 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
+type managedEntry struct {
+	tag   string
+	raw   json.RawMessage
+	index int
+}
+
 type panelPolicy struct {
 	Enabled   *bool `json:"enabled"`
 	Outbounds []struct {
@@ -163,6 +169,7 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 		}
 	}()
 	eligible := map[string]bool{}
+	var managed []managedEntry
 	for i, o := range doc.Outbounds {
 		if o.Protocol != "blackhole" {
 			eligible[o.Tag] = true
@@ -180,7 +187,18 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 		}
 		cfg := conf.OutboundDetourConfig{Tag: fmt.Sprintf("panel-%d-%s", c.clientInfo.NodeID, o.Tag), Protocol: o.Protocol, Settings: &o.Settings}
 		if o.Protocol == "wireguard" {
-			if e := configureWireGuard(&cfg, len(o.Stream) > 0, kernelReady, nativeReady); e != nil {
+			var mode struct{ Engine string }
+			if json.Unmarshal(o.Settings, &mode) != nil {
+				return nil, bad
+			}
+			if mode.Engine == "managed" {
+				if len(o.Stream) > 0 || !allowedFields(o.Settings, "engine secretKey address mtu peers") {
+					return nil, bad
+				}
+				managed = append(managed, managedEntry{o.Tag, o.Settings, i + 1})
+				cfg.Protocol = "freedom"
+				o.Settings = json.RawMessage("{}")
+			} else if e := configureWireGuard(&cfg, len(o.Stream) > 0, kernelReady, nativeReady); e != nil {
 				return nil, fmt.Errorf("%s-%d", e, i+1)
 			}
 		} else if !validEndpoints(o.Protocol, o.Settings) {
@@ -259,6 +277,9 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 		if eligible[o.Tag] {
 			g.ProbeTags = append(g.ProbeTags, o.Tag)
 		}
+	}
+	if e := c.prepareManaged(g, managed); e != nil {
+		return nil, e
 	}
 	return g, nil
 }

@@ -17,6 +17,8 @@ type Generation struct {
 	Monitor   Monitor
 	ProbeTags []string
 	active    sync.WaitGroup
+	// Release isolated tunnels immediately when their policy is withdrawn.
+	Retire func()
 }
 
 func (g *Generation) Close() {
@@ -51,6 +53,9 @@ func (p *PanelRoutes) Replace(tag string, next *Generation) {
 	}
 	p.mu.Unlock()
 	if prev != nil {
+		if prev.Retire != nil {
+			prev.Retire()
+		}
 		go prev.Close()
 	}
 }
