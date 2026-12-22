@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -138,7 +139,9 @@ const privateLink = "xmwg0"
 
 func configureTunnel(host *netlink.Handle, ns netns.NsHandle, p *managedPlan) error {
 	attr := netlink.NewLinkAttrs()
-	attr.Name = privateLink
+	// RTM_NEWLINK checks for name collisions in the request namespace
+	// even when the target namespace is supplied.
+	attr.Name = "xmw" + rand.Text()[:12]
 	attr.Namespace = netlink.NsFd(ns)
 	attr.MTU = p.mtu
 	if err := host.LinkAdd(&netlink.Wireguard{LinkAttrs: attr}); err != nil {
@@ -149,9 +152,12 @@ func configureTunnel(host *netlink.Handle, ns netns.NsHandle, p *managedPlan) er
 		return err
 	}
 	defer local.Close()
-	dev, err := local.LinkByName(privateLink)
+	dev, err := local.LinkByName(attr.Name)
 	if err != nil || dev.Type() != "wireguard" {
 		return errors.New("missing isolated link")
+	}
+	if err = local.LinkSetName(dev, privateLink); err != nil {
+		return err
 	}
 	client, err := wgctrl.New()
 	if err != nil {
