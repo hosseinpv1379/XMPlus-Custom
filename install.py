@@ -3,6 +3,7 @@ import fcntl
 import getpass
 import time
 import hashlib
+import mmap
 import shutil
 import json
 import os
@@ -189,7 +190,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.34/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.35/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -360,7 +361,97 @@ def bootstrap():
             raise
 
 
+VENDOR_BIN = Path('/usr/local/XMPlus/XMPlus')
+BACKUP_ROOT = Path('/root')
+
+
+def vendor_version():
+    # Inspect Go build metadata without executing an unknown local file.
+    with VENDOR_BIN.open('rb') as src, mmap.mmap(src.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if data[:6] != b'\x7fELF\x02\x01' or data[18:20] != b'\x3e\x00' or data.find(
+                b'path\tgithub.com/XMPlusDev/XMPlus\n') < 0:
+            raise PanelError('Unknown XMPlus executable. No files replaced')
+        match = re.search(rb'v1[.]4[.]0-custom[.]([0-9]+)\+xray', data)
+        return int(match[1]) if match else None
+
+
+def vendor_state():
+    raw = subprocess.check_output(['systemctl', 'show', '--all', UNIT.name,
+        '--property=FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,MainPID'], timeout=15)
+    state = dict(line.split('=', 1) for line in raw.decode().splitlines() if '=' in line)
+    if (state.get('FragmentPath') != str(UNIT) or state.get('DropInPaths') != ''
+            or state.get('NeedDaemonReload') != 'no'):
+        raise PanelError('Unexpected XMPlus service overrides or pending changes')
+    if state['ActiveState'] == 'inactive':
+        return None
+    pid = int(state['MainPID'])
+    if state['ActiveState'] != 'active' or pid <= 0 or not VENDOR_BIN.samefile('/proc/%d/exe' % pid):
+        raise PanelError('XMPlus service is unstable or running a different binary')
+    return pid
+
+
+def replace_vendor(upgrade):
+    cfg = HOME/'config.yml'
+    for path in (VENDOR_BIN.parent, VENDOR_BIN, UNIT, HOME, cfg):
+        if (path.is_symlink() or path.stat().st_uid != os.geteuid()
+                or path.stat().st_mode & 0o022):
+            raise PanelError('Unsafe installation path: '+str(path))
+    if (not cfg.is_file() or not VENDOR_BIN.is_file() or not UNIT.is_file()
+            or any(os.path.lexists(p) for p in (HOST, SCRIPT, HOME/'.unconfigured'))
+            or any(HOME.glob('*/.shared'))):
+        raise PanelError('Incomplete or mixed XMPlus installation. No files replaced')
+    lines = UNIT.read_text().splitlines()
+    def values(key):
+        return [line.split('=', 1)[1].strip() for line in lines
+                if '=' in line and line.split('=', 1)[0].strip() == key]
+    if (values('WorkingDirectory') not in ([str(VENDOR_BIN.parent)], [str(VENDOR_BIN.parent)+'/'])
+            or values('ExecStart') != [f'{VENDOR_BIN} --config {cfg}']):
+        raise PanelError('Unexpected vendor service. No files replaced')
+    current = vendor_version()
+    tag = RELEASE.split('/')[-2]
+    target = int(tag.split('.')[-1])
+    if current is not None:
+        if current > target:
+            raise PanelError('Cannot downgrade XMPlus')
+        if current == target or not upgrade:
+            print('Direct installation preserved. Use --upgrade with a newer installer to update.')
+            return
+    pid = vendor_state()
+    print('Detected direct XMPlus installation. Preserving service and configuration.')
+    with tempfile.TemporaryDirectory(dir=VENDOR_BIN.parent) as temp:
+        candidate = download(temp)
+        if tag+'+' not in subprocess.check_output([str(candidate),'version'],timeout=15).decode():
+            raise PanelError('Unexpected binary version')
+        candidate.chmod(0o755)
+        backup_dir = Path(tempfile.mkdtemp(prefix='xmplus-direct-', dir=BACKUP_ROOT))
+        shutil.copy2(VENDOR_BIN, backup_dir/'XMPlus')
+        shutil.copy2(UNIT, backup_dir/UNIT.name)
+        shutil.copytree(HOME, backup_dir/'config', symlinks=True)
+        print('Private backup:', backup_dir, flush=True)
+        previous = Path(temp)/'previous'
+        os.link(VENDOR_BIN, previous)
+        if vendor_state() != pid:
+            raise PanelError('Service changed during download. No files replaced')
+        os.replace(candidate, VENDOR_BIN)
+        if pid:
+            try:
+                system('restart', UNIT.name)
+                started = vendor_state()
+                time.sleep(10)
+                if not started or started != vendor_state():
+                    raise PanelError('XMPlus did not stay running')
+            except BaseException as exc:
+                os.replace(previous, VENDOR_BIN)
+                system('reset-failed', UNIT.name)
+                system('restart', UNIT.name)
+                raise PanelError('Startup failed. Previous binary restored and restart requested') from exc
+        print('Installed', tag, 'at', VENDOR_BIN, 'using the existing YAML configuration.')
+
+
 def install_host(upgrade=False):
+    if (UNIT.is_file() and not UNIT.is_symlink() and os.path.lexists(VENDOR_BIN)
+            and str(VENDOR_BIN) in UNIT.read_text()):
+        return replace_vendor(upgrade)
     existing = UNIT.exists()
     command = bootstrap()
     if existing:

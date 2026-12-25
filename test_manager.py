@@ -190,6 +190,78 @@ class Manager(unittest.TestCase):
             self.assertIn('.panel.json',archive.getnames())
             self.assertNotIn('geoip.dat',archive.getnames())
 
+    def vendor(self):
+        self.mock(i, 'VENDOR_BIN', new=self.root/'vendor/XMPlus')
+        self.mock(i, 'BACKUP_ROOT', new=self.root)
+        i.VENDOR_BIN.parent.mkdir()
+        i.HOME.mkdir()
+        self.original = b'\x7fELF\x02\x01'+bytes(12)+b'\x3e\x00path\tgithub.com/XMPlusDev/XMPlus\n'
+        i.VENDOR_BIN.write_bytes(self.original)
+        i.UNIT.write_text(f'[Service]\nWorkingDirectory={i.VENDOR_BIN.parent}/\n'
+                          f'ExecStart={i.VENDOR_BIN} --config {i.HOME}/config.yml\n')
+        (i.HOME/'config.yml').write_bytes(b'Nodes:\n  - ApiConfig: {NodeID: 308}\n')
+        (i.HOME/'route.json').write_bytes(b'custom')
+        self.mock(subprocess, 'check_output', return_value=CANDIDATE_VERSION)
+        self.mock(i.time, 'sleep')
+        self.state = self.mock(i, 'vendor_state', side_effect=[11,11,12,12])
+
+    def test_vendor_systemd_state(self):
+        state = f'FragmentPath={i.UNIT}\nDropInPaths=\nNeedDaemonReload=no\nActiveState=active\nMainPID=23\n'
+        with patch.object(subprocess, 'check_output', return_value=state.encode()) as show, \
+                patch.object(Path, 'samefile', return_value=True) as same:
+            self.assertEqual(i.vendor_state(), 23)
+            same.assert_called_once_with('/proc/23/exe')
+            same.return_value = False
+            with self.assertRaises(i.PanelError):
+                i.vendor_state()
+            show.return_value = state.replace('DropInPaths=', 'DropInPaths=/override.conf').encode()
+            with self.assertRaisesRegex(i.PanelError, 'overrides'):
+                i.vendor_state()
+
+    def test_vendor_install(self):
+        self.vendor()
+        snapshot = {p:p.read_bytes() for p in [i.UNIT,*i.HOME.iterdir()]}
+        i.install_host()
+        self.assertEqual(i.VENDOR_BIN.read_bytes(), b'engine')
+        self.assertEqual(snapshot, {p:p.read_bytes() for p in [i.UNIT,*i.HOME.iterdir()]})
+        self.assertFalse(i.BIN.exists())
+        self.system.assert_called_once_with('restart', i.UNIT.name)
+        backup, = self.root.glob('xmplus-direct-*')
+        self.assertEqual((backup/'XMPlus').read_bytes(), self.original)
+        self.assertEqual((backup/'config/config.yml').read_bytes(),snapshot[i.HOME/'config.yml'])
+
+    def test_vendor_restart_loop(self):
+        self.vendor()
+        self.state.side_effect = [11,11,12,13]
+        with self.assertRaisesRegex(i.PanelError, 'restored'):
+            i.install_host()
+        self.assertEqual(i.VENDOR_BIN.read_bytes(), self.original)
+        self.assertEqual(self.system.call_args_list, [call('restart',i.UNIT.name),
+            call('reset-failed',i.UNIT.name),call('restart',i.UNIT.name)])
+
+    def test_direct_repeat_and_upgrade_inactive(self):
+        self.vendor()
+        i.VENDOR_BIN.write_bytes(self.original+b'v1.4.0-custom.34+xray')
+        i.install_host()
+        self.download.assert_not_called()
+        self.state.side_effect = [None,None]
+        i.install_host(upgrade=True)
+        self.system.assert_not_called()
+        self.assertEqual(i.VENDOR_BIN.read_bytes(), b'engine')
+
+    def test_vendor_guards(self):
+        self.vendor()
+        for data in (b'foreign', self.original+b'v1.4.0-custom.99999999+xray'):
+            i.VENDOR_BIN.write_bytes(data)
+            with self.assertRaises(i.PanelError):
+                i.install_host(upgrade=True)
+        i.VENDOR_BIN.write_bytes(self.original)
+        i.UNIT.write_text(i.UNIT.read_text()+'ExecStart=/other\n')
+        with self.assertRaises(i.PanelError):
+            i.install_host()
+        self.download.assert_not_called()
+        self.system.assert_not_called()
+
     def test_foreign_binary(self):
         i.BIN.parent.mkdir()
         i.BIN.write_bytes(b'other')

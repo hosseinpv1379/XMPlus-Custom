@@ -29,6 +29,8 @@ def test_bundle():
                     assert built.read(name)==Path(name).read_bytes()
             output = subprocess.check_output(['./XMPlus-linux-amd64','version'],text=True)
             assert tag+'+' in output, 'Binary version does not match installer'
+            install.VENDOR_BIN = Path('XMPlus-linux-amd64')
+            assert install.vendor_version() == int(tag.split('.')[-1])
             expected = hashlib.sha256(Path('XMPlus-linux-amd64').read_bytes()).digest()
         else:
             archive = root/'fixture.zip'
