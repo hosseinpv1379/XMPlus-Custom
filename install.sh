@@ -12,9 +12,9 @@ fi
 for tool in curl sha256sum systemctl /usr/bin/python3; do
     command -v "$tool" >/dev/null || { echo "Missing dependency: $tool" >&2; exit 1; }
 done
-release=https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.35
+release=https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.37
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 "$release/install.py" -o "$tmp/install.py"
-echo "89a2d2f217c7848965889b8e431c1801c025fb3946abfe8e6b8128d8c4191bf7  $tmp/install.py" | sha256sum -c -
+echo "91f38fd008272aead67420ab42f1e1447c514b17528bf0ebab0f4a5e688cb59a  $tmp/install.py" | sha256sum -c -
 /usr/bin/python3 -I "$tmp/install.py" "$@" </dev/null
