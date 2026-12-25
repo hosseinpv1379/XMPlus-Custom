@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/XMPlusDev/XMPlus/api"
+
 	"github.com/XMPlusDev/XMPlus/internal/release"
 )
 
@@ -154,7 +156,7 @@ func (c *Controller) upgradeReport(state, job string) keyPlan {
 	if err != nil {
 		return keyPlan{}
 	}
-	req.Header.Set("X-XM-Node-Key", i.Key)
+	api.ManagementHeaders(req, i.Key)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := routeHTTP.Do(req)
 	if err != nil {
@@ -170,7 +172,7 @@ func (c *Controller) upgradeReport(state, job string) keyPlan {
 
 func (c *Controller) pollUpgrade() {
 	i := c.clientInfo
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || !strings.HasPrefix(i.APIHost, "https://") || !strings.HasPrefix(i.Key, "xm3_") || len(i.Key) != 68 {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || !strings.HasPrefix(i.APIHost, "https://") || !api.Managed(i.Key) {
 		return
 	}
 	wd, _ := os.Getwd()

@@ -117,7 +117,7 @@ func (c *Controller) Start() error {
 		return err
 	}
 
-	if c.config.RoutingToken != "" {
+	if c.config.RoutingToken != "" || api.Reference(c.clientInfo.Key) {
 		c.startRouting()
 	}
 	err = c.addNewSubscription(subscriptionInfo, newNodeInfo)

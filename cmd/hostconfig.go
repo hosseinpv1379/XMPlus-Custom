@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/XMPlusDev/XMPlus/api"
+
 	"github.com/XMPlusDev/XMPlus/files"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -131,11 +133,19 @@ func registration(dir string) (map[string]any, error) {
 	a, _ := n["ApiConfig"].(map[string]any)
 	c, _ := n["ControllerConfig"].(map[string]any)
 	key, _ := a["ApiKey"].(string)
+	if ref, ok := a["RegistrationID"].(string); ok {
+		if key != "" || !api.Reference(ref) {
+			return nil, badHostConfig
+		}
+		key = ref
+	}
 	host, _ := a["ApiHost"].(string)
 	id := filepath.Base(dir)
-	if _, err := newSetup(host, id, strings.TrimPrefix(key, "xm3_")); err != nil || !strings.HasPrefix(key, "xm3_") || fmt.Sprint(a["NodeID"]) != id || c == nil {
+	if _, err := newSetup(host, id, strings.TrimPrefix(strings.TrimPrefix(key, "ref_"), "xm3_")); err != nil || !api.Managed(key) || fmt.Sprint(a["NodeID"]) != id || c == nil {
 		return nil, badHostConfig
 	}
+	a["RegistrationID"] = "ref_" + api.Binding(key)
+	delete(a, "ApiKey")
 	return n, nil
 }
 
@@ -150,6 +160,7 @@ func importEntry(template []byte, node map[string]any) (*yaml.Node, error) {
 	}
 	entry := samples[0]
 	c := node["ControllerConfig"].(map[string]any)
+	delete(node["ApiConfig"].(map[string]any), "RegistrationID")
 	delete(c, "RoutingToken")
 	delete(c, "VLESSDecryption")
 	var incoming yaml.Node
@@ -349,7 +360,7 @@ func workerConfig(dir string) (*viper.Viper, error) {
 		}
 		// Keep internal lifecycle authorization out of the editable YAML.
 		var credentials yaml.Node
-		if credentials.Encode(map[string]any{"ManagementToken": registrationAPI["ApiKey"]}) != nil {
+		if credentials.Encode(map[string]any{"ManagementToken": registrationAPI["RegistrationID"]}) != nil {
 			return nil, badHostConfig
 		}
 		overlay(a, &credentials)
@@ -359,7 +370,7 @@ func workerConfig(dir string) (*viper.Viper, error) {
 		}
 		local := private["ControllerConfig"].(map[string]any)
 		var internal yaml.Node
-		if internal.Encode(map[string]any{"RoutingToken": local["RoutingToken"], "VLESSDecryption": local["VLESSDecryption"]}) != nil {
+		if internal.Encode(map[string]any{"RoutingToken": "", "VLESSDecryption": local["VLESSDecryption"]}) != nil {
 			return nil, badHostConfig
 		}
 		overlay(c, &internal)

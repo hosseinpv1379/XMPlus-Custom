@@ -18,7 +18,7 @@ Masquerade Proxy forwards GET and HEAD requests to a configured public HTTP or H
 
 ## Quick install · Linux AMD64
 
-[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/SHA256SUMS)
+[Download the complete ZIP](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/XMPlus-linux-amd64.zip) · [Shell installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/install.sh) · [Configuration and geodata](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/XMPlus-files.tar.gz) · [SHA256 checksums](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/SHA256SUMS)
 
 Run this command as root on Linux AMD64 with systemd, curl, sha256sum and /usr/bin/python3 (3.7 or later). No panel settings are required to install the files.
 
@@ -29,14 +29,14 @@ bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/latest
 To pin this version and check the shell script before execution, use this command instead.
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/install.sh -o "$f"; echo "b7435b45a6d90ccd507a14c6989d368ee82a22a3e7718f4b3f3bada87d247a39  $f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/install.sh -o "$f"; echo "86baf58d2f799f7b3e09691db65a1a4416f29319e5ec2dbe8052be96420ee30a  $f" | sha256sum -c -; bash "$f" )
 ```
 
 The installer verifies the Python helper and complete ZIP before installation. It takes the binary, GeoIP, GeoSite, rulelist and configuration examples from the same release. The VPS does not need to fetch geodata from another repository during initial setup.
 
 Installation finishes without reading input or opening a menu. Run `xmplus` as root when you are ready to configure the panel. On a new VPS the shared service stays disabled until you configure the panel. Repeating the command preserves existing installations and leaves running nodes alone.
 
-1. Apply the Custom 12 or later panel update, enable Server API and create the server records. Assign distinct listening ports on each address.
+1. Apply the Custom 32 or later panel update before installing or upgrading, enable Server API and create the server records. Assign distinct listening ports on each address.
 2. Select **1 Configure panel**. Enter the HTTPS panel origin, an existing node ID to verify API access and the API key at the hidden prompt. Verification leaves the node unassigned. One VPS uses one panel. The manager stores the verified key in `/etc/XMPlus/.panel.json` and synchronizes it to each `Nodes[].ApiConfig.ApiKey` in `/etc/XMPlus/config.yml`. Both files use mode 0600. Protect them and all backups as panel-wide Server API credentials.
 3. Open the required ports in the firewall. For file-based TLS, install certificates in `/etc/XMPlus/certs/ID.crt` and `ID.key`.
 4. Select **2 Add nodes**. Enter one ID or a list such as `12,15,18`. Each node starts independently. A failed node leaves successful additions intact.
@@ -47,7 +47,7 @@ Installation finishes without reading input or opening a menu. Run `xmplus` as r
 On a configured VPS, upgrade the service as root. The installer backs up the old configuration, migrates the recognized Python unit and removes the old host.py after a successful upgrade. Python is used for installation and upgrades. Node supervision and local node management run in Go.
 
 ```bash
-bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/install.sh) --upgrade
+bash <(curl -fsSL https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/install.sh) --upgrade
 systemctl cat XMPlus.service
 ```
 
@@ -63,7 +63,7 @@ Press Ctrl+C to stop the foreground process. Run `systemctl start XMPlus.service
 
 ### Shared YAML configuration
 
-Custom 20 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and synchronized API keys intact. Use option 1 to change the panel key for all workers. The shared Server API client sends the key in the X-XM-Panel-Key header. Per-node management tokens stay in private registration files for fleet operations and key synchronization. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
+Custom 20 creates `/etc/XMPlus/config.yml` at installation with an empty `Nodes` list. Run `xmplus add 12,15` to append registered nodes. The layout follows the [XMPlus configuration guide](https://docs.xmplus.dev/backend/config.html). Edit logging, connection settings, DNS paths, timeouts, certificate paths, fallbacks and IP limits in this file. Keep the first comment, managed node comments, IDs, API hosts and synchronized API keys intact. Use option 1 to change the panel key for all workers. The shared Server API client sends the key in the X-XM-Panel-Key header. Shared nodes use that same API key for routing, fleet management, updates and key synchronization. RegistrationID identifies an installation and cannot authenticate it. The --upgrade installer removes legacy credentials from active shared registrations. Keep the matching panel update installed. After the first authenticated routing sync, the panel stops accepting the old node key and routing token. Protect the file with mode 0600. Restart a node from menu 3 for local changes or use menu 7 for global changes.
 
 Use the shell installer with `--upgrade` when migrating from Custom 18 or earlier. Run `xmplus config-sync` to import registered nodes without re-enrolling them. New host settings start with the bundled defaults. Review any manually customized global settings from older per-node files before switching. A foreign or invalid host YAML is never overwritten. Use the menu for adding or removing registered nodes. Only registered nodes run, each in its own worker. Private routing and VLESS settings remain managed separately.
 
@@ -85,7 +85,7 @@ If a panel upgrade updated only the binary, run the shell installer with `--upgr
 
 ### Downloads and installed files
 
-[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/SHA256SUMS)
+[Python installer](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/install.py) · [Linux AMD64 binary](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/XMPlus-linux-amd64) · [All defaults including GeoIP and GeoSite](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/XMPlus-files.tar.gz) · [SHA256SUMS](https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/SHA256SUMS)
 
 | Path under /etc/XMPlus | Purpose |
 | --- | --- |
@@ -101,7 +101,7 @@ If the initial download fails, check HTTPS access to GitHub and run the installe
 ## Custom 2 changes
 
 - XHTTP and VLESS Encryption support. Configure private VLESSDecryption values locally.
-- Optional per-node outbound and routing updates every 15 seconds. The matching panel extension is distributed separately. Set RoutingToken under each node's ControllerConfig and use an HTTPS panel URL. Leave the token empty for file-based operation.
+- Optional per-node outbound and routing updates every 15 seconds. The matching panel extension is distributed separately. For legacy manual installations only, set RoutingToken under each node's ControllerConfig and use an HTTPS panel URL. Leave the token empty for file-based operation.
 - Active connections keep their route during an update. Rejected changes preserve the running policy. Managed nodes persist accepted policies to /etc/XMPlus/<node-id>/outbound.json and route.json with mode 0600. The private .routing.json commit record repairs interrupted writes. Keep these files together and edit via the panel. Existing unrelated files are never adopted. Leave the global OutboundConfigPath and RouteConfigPath unset for panel-only routing.
 
 ## Build from source

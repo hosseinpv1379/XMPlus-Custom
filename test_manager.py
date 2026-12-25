@@ -152,6 +152,29 @@ class Manager(unittest.TestCase):
             i.bootstrap()
         self.assertFalse(i.SCRIPT.exists())
 
+    def test_shared_registration(self):
+        i.bootstrap()
+        self.setup_panel()
+        folder=i.HOME/'42'
+        folder.mkdir()
+        (folder/'.shared').touch()
+        cfg=folder/'config.yml'
+        api=dict(NodeID=42,ApiHost=json.loads(i.HOST.read_bytes())['origin'],ApiKey='xm3_'+'a'*64)
+        ctrl=dict(RoutingToken='b'*64,VLESSDecryption='none',CertConfig={'CertFile':'42.crt'})
+        cfg.write_text(json.dumps(dict(Nodes=[dict(ApiConfig=api,ControllerConfig=ctrl)])))
+        raw=cfg.read_bytes()
+        previous={}
+        i.migrate_registrations(previous)
+        self.assertEqual(previous[cfg],raw)
+        entry=json.loads(cfg.read_bytes())['Nodes'][0]
+        self.assertNotIn('ApiKey',entry['ApiConfig'])
+        self.assertEqual(entry['ApiConfig']['RegistrationID'],'ref_'+i.hashlib.sha256(api['ApiKey'].encode()).hexdigest())
+        del ctrl['RoutingToken']
+        self.assertEqual(entry['ControllerConfig'],ctrl)
+        again={}
+        i.migrate_registrations(again)
+        self.assertFalse(again)
+
     def test_backup(self):
         i.bootstrap()
         self.setup_panel()

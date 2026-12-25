@@ -33,7 +33,7 @@ func (c *Controller) keyRequest(action, job, secret string) (keyPlan, error) {
 	var plan keyPlan
 	invalid := errors.New("key sync unavailable")
 	info := c.clientInfo
-	if !strings.HasPrefix(info.APIHost, "https://") || !strings.HasPrefix(info.Key, "xm3_") || len(info.Key) != 68 {
+	if !strings.HasPrefix(info.APIHost, "https://") || !api.Managed(info.Key) {
 		return plan, invalid
 	}
 	body, _ := json.Marshal(map[string]string{"action": action, "job": job, "decryption": secret})
@@ -41,7 +41,7 @@ func (c *Controller) keyRequest(action, job, secret string) (keyPlan, error) {
 	if err != nil {
 		return plan, invalid
 	}
-	req.Header.Set("X-XM-Node-Key", info.Key)
+	api.ManagementHeaders(req, info.Key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cache-Control", "no-store")
 	res, err := routeHTTP.Do(req)
@@ -57,7 +57,7 @@ func (c *Controller) keyRequest(action, job, secret string) (keyPlan, error) {
 
 // Only the installer-owned single-node JSON configuration is eligible.
 func (c *Controller) keyPath() string {
-	if c.nodeInfo.NodeType != "Vless" || !strings.HasPrefix(c.clientInfo.Key, "xm3_") {
+	if c.nodeInfo.NodeType != "Vless" || !api.Managed(c.clientInfo.Key) {
 		return ""
 	}
 	dir := fmt.Sprintf("/etc/XMPlus/%d", c.clientInfo.NodeID)
@@ -81,8 +81,8 @@ func prepareKeyFile(path string, info api.ClientInfo, old, next string) (string,
 	var cfg struct {
 		Nodes []struct {
 			ApiConfig struct {
-				ApiHost, ApiKey string
-				NodeID          int
+				ApiHost, ApiKey, RegistrationID string
+				NodeID                          int
 			}
 			ControllerConfig struct{ VLESSDecryption string }
 		}
@@ -91,6 +91,13 @@ func prepareKeyFile(path string, info api.ClientInfo, old, next string) (string,
 		return "", invalid
 	}
 	n := cfg.Nodes[0]
+	if api.Reference(info.Key) {
+		if n.ApiConfig.RegistrationID != "" {
+			n.ApiConfig.ApiKey = n.ApiConfig.RegistrationID
+		} else if strings.HasPrefix(n.ApiConfig.ApiKey, "xm3_") {
+			n.ApiConfig.ApiKey = "ref_" + api.Binding(n.ApiConfig.ApiKey)
+		}
+	}
 	if n.ApiConfig.NodeID != info.NodeID || n.ApiConfig.ApiHost != info.APIHost || n.ApiConfig.ApiKey != info.Key || keyValue(n.ControllerConfig.VLESSDecryption) != old {
 		return "", invalid
 	}

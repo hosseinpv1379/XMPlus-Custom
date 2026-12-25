@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/XMPlusDev/XMPlus/api"
+
 	"github.com/XMPlusDev/XMPlus/manager"
 )
 
@@ -83,7 +85,7 @@ func TestHostYAML(t *testing.T) {
 			t.Fatal("invalid global settings", e)
 		}
 		n := c.NodesConfig[0]
-		if n.ApiConfig.NodeID != test.id || n.ApiConfig.Timeout != test.timeout || n.ControllerConfig.RoutingToken != "private-route" || n.ControllerConfig.CertConfig.CertFile != "test.crt" || n.ControllerConfig.DNSStrategy != "AsIs" {
+		if n.ApiConfig.NodeID != test.id || n.ApiConfig.Timeout != test.timeout || n.ControllerConfig.RoutingToken != "" || n.ControllerConfig.CertConfig.CertFile != "test.crt" || n.ControllerConfig.DNSStrategy != "AsIs" {
 			t.Fatal("node selection or defaults", test.id, n.ApiConfig.Timeout)
 		}
 	}
@@ -200,7 +202,7 @@ func TestSharedAPIKey(t *testing.T) {
 		if e = v.Unmarshal(&c); e != nil {
 			t.Fatal(e)
 		}
-		if c.NodesConfig[0].ApiConfig.Key != "012345" || c.NodesConfig[0].ApiConfig.ManagementToken != "xm3_"+strings.Repeat("a", 64) {
+		if c.NodesConfig[0].ApiConfig.Key != "012345" || c.NodesConfig[0].ApiConfig.ManagementToken != "ref_"+api.Binding("xm3_"+strings.Repeat("a", 64)) {
 			t.Fatal("worker did not use the exact panel key")
 		}
 	}

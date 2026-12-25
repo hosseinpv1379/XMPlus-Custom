@@ -52,7 +52,7 @@ func New(apiConfig *api.Config) *APIClient {
 	if os.Getenv("XMPLUS_SHARED") == "1" {
 		panelKey := os.Getenv("XMPLUS_PANEL_KEY")
 		controlKey = apiConfig.ManagementToken
-		if apiConfig.APIHost != os.Getenv("XMPLUS_ORIGIN") || !strings.HasPrefix(apiConfig.APIHost, "https://") || panelKey == "" || apiConfig.Key != panelKey || !strings.HasPrefix(controlKey, "xm3_") || len(controlKey) != 68 {
+		if apiConfig.APIHost != os.Getenv("XMPLUS_ORIGIN") || !strings.HasPrefix(apiConfig.APIHost, "https://") || panelKey == "" || apiConfig.Key != panelKey || !api.Reference(controlKey) {
 			log.Panic("Invalid shared panel configuration")
 		}
 		client.SetHeader("X-XM-Panel-Key", apiConfig.Key)

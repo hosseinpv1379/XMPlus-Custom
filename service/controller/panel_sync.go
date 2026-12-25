@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/XMPlusDev/XMPlus/api"
+
 	"github.com/XMPlusDev/XMPlus/app/xdispatcher"
 )
 
@@ -44,7 +46,7 @@ func (c *Controller) startRouting() {
 	p.cancel = cancel
 	p.done = make(chan struct{})
 	p.tag = c.Tag
-	if strings.HasPrefix(c.clientInfo.Key, "xm3_") {
+	if api.Managed(c.clientInfo.Key) {
 		p.geo.init(c.clientInfo.NodeID)
 	}
 	p.dir = c.routeDirectory()
@@ -120,7 +122,7 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		return fmt.Errorf("HTTPS required")
 	}
 	base.Path += fmt.Sprintf("/api/routing/%d", c.clientInfo.NodeID)
-	scoped := strings.HasPrefix(c.clientInfo.Key, "xm3_") && len(c.clientInfo.Key) == 68
+	scoped := api.Managed(c.clientInfo.Key)
 	if !scoped {
 		base.RawQuery = url.Values{"key": {c.clientInfo.Key}}.Encode()
 	}
@@ -129,9 +131,11 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 		return fmt.Errorf("invalid panel URL")
 	}
 	if scoped {
-		req.Header.Set("X-XM-Node-Key", c.clientInfo.Key)
+		api.ManagementHeaders(req, c.clientInfo.Key)
 	}
-	req.Header.Set("X-XM-Token", c.config.RoutingToken)
+	if !api.Reference(c.clientInfo.Key) {
+		req.Header.Set("X-XM-Token", c.config.RoutingToken)
+	}
 	if c.dispatcher != nil {
 		req.Header.Set("X-XM-Health", c.health())
 	}

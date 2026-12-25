@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/XMPlusDev/XMPlus/api"
 )
 
 // The commit record keeps a recovery copy for crashes between the two renames.
@@ -24,13 +25,16 @@ type routeRecord struct {
 const routeCommit = ".routing.json"
 
 func (c *Controller) routeBinding() string {
+	if api.Reference(c.clientInfo.Key) {
+		return api.Binding(c.clientInfo.Key)
+	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", c.clientInfo.NodeID, c.clientInfo.APIHost, c.config.RoutingToken))))
 }
 
 func (c *Controller) routeDirectory() string {
 	dir := fmt.Sprintf("/etc/XMPlus/%d", c.clientInfo.NodeID)
 	wd, _ := os.Getwd()
-	if wd == dir && strings.HasPrefix(c.clientInfo.Key, "xm3_") {
+	if wd == dir && api.Managed(c.clientInfo.Key) {
 		return dir
 	}
 	return ""

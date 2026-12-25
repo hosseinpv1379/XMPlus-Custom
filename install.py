@@ -29,7 +29,12 @@ def call(base, node, token, action, **data):
     headers = ['Content-Type: application/json', 'Accept: application/json',
                'Cache-Control: no-store', 'X-XM-Install: ' + token]
     key = data.pop('api', None)
-    if key is not None:
+    if key and re.fullmatch(r'ref_[a-f0-9]{64}', key):
+        panel = json.loads(HOST.read_bytes())
+        if panel['origin'] != base or not base.startswith('https://') or not re.fullmatch('[!-~]+',panel['key']):
+            raise PanelError('Invalid shared panel settings')
+        headers.extend(['X-XM-Registration: '+key,'X-XM-Panel-Key: '+panel['key']])
+    elif key is not None:
         if not re.fullmatch(r'xm3_[a-f0-9]{64}', key):
             raise PanelError(f'{action}: expected local Custom 3 node credentials')
         headers.append('X-XM-Node-Key: ' + key)
@@ -105,7 +110,7 @@ def run(base, node, token, root=Path('/')):
     if api['ApiHost'] != base or api['NodeID'] != node:
         raise ValueError('Panel or node does not match local config')
     controller = entry['ControllerConfig']
-    ticket = call(base, node, token, 'claim', api=api['ApiKey'], keyVersion='1')
+    ticket = call(base, node, token, 'claim', api=api.get('RegistrationID',api.get('ApiKey','')), keyVersion='1')
     session = ticket['session']
     stopped = changed = False
     reason = 'setup_failed'
@@ -148,7 +153,7 @@ def run(base, node, token, root=Path('/')):
         if changed:
             write(cfg.with_suffix('.yml.previous'), original)
         reason = 'activation_failed'
-        call(base, node, session, 'apply', api=api['ApiKey'], public=public)
+        call(base, node, session, 'apply', api=api.get('RegistrationID',api.get('ApiKey','')), public=public)
         ctl('stop')
         stopped = True
         try:
@@ -184,7 +189,7 @@ def run(base, node, token, root=Path('/')):
     print(service, 'updated')
 
 
-RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.31/XMPlus-linux-amd64.zip'
+RELEASE = 'https://github.com/hosseinpv1379/XMPlus-Custom/releases/download/v1.4.0-custom.32/XMPlus-linux-amd64.zip'
 
 
 def confirm(node, message):
@@ -380,6 +385,28 @@ def backup():
     print('Private configuration backup:', archive)
 
 
+def migrate_registrations(previous):
+    for marker in HOME.glob('*/.shared'):
+        folder = marker.parent
+        cfg = folder/'config.yml'
+        if not folder.name.isdecimal() or folder.is_symlink() or marker.is_symlink() or cfg.is_symlink():
+            continue
+        raw = cfg.read_bytes()
+        doc = json.loads(raw)
+        entry, = doc['Nodes']
+        api = entry['ApiConfig']
+        key = api.get('ApiKey','')
+        if not re.fullmatch(r'xm3_[a-f0-9]{64}',key):
+            continue
+        if api['NodeID']!=int(folder.name) or api['ApiHost']!=json.loads(HOST.read_bytes())['origin']:
+            raise PanelError('Unexpected node registration')
+        api['RegistrationID']='ref_'+hashlib.sha256(key.encode()).hexdigest()
+        del api['ApiKey']
+        entry['ControllerConfig'].pop('RoutingToken',None)
+        previous[cfg]=raw
+        write(cfg,json.dumps(doc,indent=2).encode())
+
+
 def update(release=None):
     if not release:
         info = subprocess.check_output(['curl','-qfsS','--max-time','30',
@@ -413,7 +440,12 @@ def update(release=None):
         previous_yaml = config.read_bytes() if config.exists() else None
         original = Path(temp)/'previous'
         os.link(BIN,original)
+        registrations={}
         try:
+            if any(HOME.glob('*/.shared')):
+                if active:
+                    system('stop',UNIT.name)
+                migrate_registrations(registrations)
             os.replace(candidate,BIN)
             if legacy:
                 write(UNIT,SERVICE.encode())
@@ -430,6 +462,8 @@ def update(release=None):
                 clear(SCRIPT)
         except BaseException:
             os.replace(original,BIN)
+            for path,raw in registrations.items():
+                write(path,raw)
             if legacy:
                 write(UNIT,previous_unit)
                 system('daemon-reload')
@@ -585,7 +619,7 @@ def manage(base, node, mode, token, root=Path('/')):
             raise PanelError('Unexpected systemd unit')
         entry, = json.loads(cfg.read_bytes())['Nodes']
         api = entry['ApiConfig']
-        if api['NodeID'] != node or api['ApiHost'] != base or not re.fullmatch(r'xm3_[a-f0-9]{64}', api['ApiKey']):
+        if api['NodeID'] != node or api['ApiHost'] != base or not re.fullmatch(r'(?:ref_|xm3_)[a-f0-9]{64}', api.get('RegistrationID',api.get('ApiKey',''))):
             raise PanelError('Panel or node does not match local config')
         if mode == 'upgrade':
             with (directory/'.apply.lock').open('a') as local:
@@ -598,8 +632,8 @@ def manage(base, node, mode, token, root=Path('/')):
             secret = entry['ControllerConfig'].get('VLESSDecryption', '')
             if not re.fullmatch(r'mlkem768x25519plus\.native\.600s\.[a-zA-Z0-9_-]{43}', secret):
                 raise PanelError('Expected an existing Custom 3 VLESS key. No changes made')
-            key = api['ApiKey']
-            call(base, node, hashlib.sha256(key.encode()).hexdigest(), 'import', api=key, decryption=secret)
+            key = api.get('RegistrationID',api.get('ApiKey',''))
+            call(base, node, (key[4:] if key.startswith('ref_') else hashlib.sha256(key.encode()).hexdigest()), 'import', api=key, decryption=secret)
             print(unit.name, 'existing pair verified and imported. Service unchanged.')
             return
         if mode == 'remove':
@@ -607,12 +641,12 @@ def manage(base, node, mode, token, root=Path('/')):
                 fcntl.flock(local, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if shared:
                     confirm(node, 'Remove this node from the shared service?')
-                    key = api['ApiKey']
+                    key = api.get('RegistrationID',api.get('ApiKey',''))
                     backup = Path(tempfile.mkdtemp(prefix='xmplus-removed-',dir='/root'))/str(node)
                     worker('stop',node)
                     try:
                         shutil.move(str(directory),str(backup))
-                        call(base,node,hashlib.sha256(key.encode()).hexdigest(),'remove',api=key)
+                        call(base,node,(key[4:] if key.startswith('ref_') else hashlib.sha256(key.encode()).hexdigest()),'remove',api=key)
                     except BaseException:
                         if backup.exists():
                             shutil.move(str(backup),str(directory))
@@ -622,7 +656,7 @@ def manage(base, node, mode, token, root=Path('/')):
                         print('Run xmplus config-sync to refresh the host YAML.')
                     print('Node removed. Private backup:',backup)
                     return
-                return remove(base, node, api['ApiKey'], unit, directory, binary, root)
+                return remove(base, node, api.get('RegistrationID',api.get('ApiKey','')), unit, directory, binary, root)
         if mode != 'existing':
             raise PanelError('Existing local node is not registered. Check the panel before retrying')
         return run(base, node, token, root)

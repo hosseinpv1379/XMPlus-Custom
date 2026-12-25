@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/XMPlusDev/XMPlus/api"
+
 	"github.com/XMPlusDev/XMPlus/internal/release"
 	"github.com/XMPlusDev/XMPlus/manager"
 )
@@ -67,7 +69,7 @@ func startFleet(config *manager.Config) {
 	}
 	id := strconv.Itoa(a.NodeID)
 	wd, _ := os.Getwd()
-	if !strings.HasPrefix(a.Key, "xm3_") || !validToken(a.Key[4:]) || wd != "/etc/XMPlus/"+id || cfgFile != wd+"/config.yml" {
+	if !api.Managed(a.Key) || !validToken(a.Key[4:]) || wd != "/etc/XMPlus/"+id || cfgFile != wd+"/config.yml" {
 		return
 	}
 	origin := strings.TrimSuffix(a.APIHost, "/")
@@ -94,7 +96,7 @@ func (s *setup) fleetRequest(host, key, job, result string) (fleetJob, error) {
 	if e != nil {
 		return p, e
 	}
-	req.Header.Set("X-XM-Node-Key", key)
+	api.ManagementHeaders(req, key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cache-Control", "no-store")
 	res, e := s.client.Do(req)
@@ -177,8 +179,8 @@ func (s *setup) detach() error {
 	var doc struct {
 		Nodes []struct {
 			ApiConfig struct {
-				NodeID          int
-				ApiHost, ApiKey string
+				NodeID                          int
+				ApiHost, ApiKey, RegistrationID string
 			}
 		}
 	}
@@ -187,7 +189,14 @@ func (s *setup) detach() error {
 		return bad
 	}
 	a := doc.Nodes[0].ApiConfig
-	if a.NodeID != s.id || a.ApiHost != s.base || !strings.HasPrefix(a.ApiKey, "xm3_") || !validToken(a.ApiKey[4:]) || fmt.Sprintf("%x", sha256.Sum256([]byte(a.ApiKey))) != s.token {
+	if shared {
+		node, err := registration(s.dir)
+		if err != nil {
+			return bad
+		}
+		a.ApiKey = node["ApiConfig"].(map[string]any)["RegistrationID"].(string)
+	}
+	if a.NodeID != s.id || a.ApiHost != s.base || !api.Managed(a.ApiKey) || !validToken(a.ApiKey[4:]) || api.Binding(a.ApiKey) != s.token {
 		return bad
 	}
 	var random [12]byte

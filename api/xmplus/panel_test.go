@@ -18,7 +18,7 @@ func TestSharedPanelAuthentication(t *testing.T) {
 	t.Setenv("XMPLUS_ORIGIN", "https://panel.test")
 	t.Setenv("XMPLUS_PANEL_KEY", "test-panel-key")
 	for _, id := range []int{1, 2} {
-		token := "xm3_" + strings.Repeat(string(rune('a'+id)), 64)
+		token := "ref_" + strings.Repeat(string(rune('a'+id)), 64)
 		c := New(&api.Config{NodeID: id, APIHost: "https://panel.test", Key: "test-panel-key", ManagementToken: token})
 		if c.Describe().Key != token {
 			t.Fatal("missing private management token")

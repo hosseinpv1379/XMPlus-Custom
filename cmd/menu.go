@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bufio"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/XMPlusDev/XMPlus/api"
 
 	"github.com/spf13/cobra"
 )
@@ -82,18 +83,21 @@ func readNodes(home string, active bool) ([]localNode, error) {
 		var doc struct {
 			Nodes []struct {
 				ApiConfig struct {
-					NodeID          int
-					ApiHost, ApiKey string
+					NodeID                          int
+					ApiHost, ApiKey, RegistrationID string
 				}
 			}
 		}
 		if has("config.yml") {
 			data, e := os.ReadFile(filepath.Join(folder, "config.yml"))
 			if e == nil && json.Unmarshal(data, &doc) == nil && len(doc.Nodes) == 1 {
-				api := doc.Nodes[0].ApiConfig
-				token, ok := strings.CutPrefix(api.ApiKey, "xm3_")
-				if _, e := newSetup(api.ApiHost, d.Name(), token); ok && e == nil && api.NodeID == n.id {
-					n.origin = api.ApiHost
+				a := doc.Nodes[0].ApiConfig
+				token, ok := strings.CutPrefix(a.ApiKey, "xm3_")
+				if a.ApiKey == "" && api.Reference(a.RegistrationID) {
+					token, ok = a.RegistrationID[4:], true
+				}
+				if _, e := newSetup(a.ApiHost, d.Name(), token); ok && e == nil && a.NodeID == n.id {
+					n.origin = a.ApiHost
 					n.state = "Legacy or unmanaged"
 					if has(".shared") {
 						n.shared = true
@@ -179,8 +183,8 @@ func manageLocal(origin, id, mode, panelKey string) error {
 		if err != nil {
 			return err
 		}
-		key := node["ApiConfig"].(map[string]any)["ApiKey"].(string)
-		s.token = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+		key := node["ApiConfig"].(map[string]any)["RegistrationID"].(string)
+		s.token = api.Binding(key)
 		return s.detach()
 	}
 	return errors.New("unknown node operation")
