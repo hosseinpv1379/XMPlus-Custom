@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/XMPlusDev/XMPlus/api"
-
 	"github.com/XMPlusDev/XMPlus/manager"
 )
 
@@ -202,7 +200,7 @@ func TestSharedAPIKey(t *testing.T) {
 		if e = v.Unmarshal(&c); e != nil {
 			t.Fatal(e)
 		}
-		if c.NodesConfig[0].ApiConfig.Key != "012345" || c.NodesConfig[0].ApiConfig.ManagementToken != "ref_"+api.Binding("xm3_"+strings.Repeat("a", 64)) {
+		if c.NodesConfig[0].ApiConfig.Key != "012345" {
 			t.Fatal("worker did not use the exact panel key")
 		}
 	}
@@ -211,5 +209,31 @@ func TestSharedAPIKey(t *testing.T) {
 	}
 	if syncHost(home) == nil {
 		t.Fatal("public panel settings accepted")
+	}
+}
+
+func TestThreeFieldConfig(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yml")
+	raw := []byte("Nodes:\n  - ApiConfig:\n      ApiHost: https://panel.test\n      ApiKey: test-key\n      NodeID: 312\n")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".panel.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if useSupervisor(home) {
+		t.Fatal("plain YAML requires manager")
+	}
+	prev := cfgFile
+	defer func() { cfgFile = prev }()
+	cfgFile = path
+	v, err := getConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg manager.Config
+	if err = v.Unmarshal(&cfg); err != nil || len(cfg.NodesConfig) != 1 || cfg.NodesConfig[0].ApiConfig.NodeID != 312 || cfg.NodesConfig[0].ApiConfig.Key != "test-key" {
+		t.Fatal("failed to read direct YAML", err)
 	}
 }

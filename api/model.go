@@ -14,12 +14,11 @@ const (
 
 // Config API config
 type Config struct {
-	ManagementToken string `mapstructure:"ManagementToken" json:"-" yaml:"-"`
-	APIHost         string `mapstructure:"ApiHost"`
-	NodeID          int    `mapstructure:"NodeID"`
-	Key             string `mapstructure:"ApiKey"`
-	Timeout         int    `mapstructure:"Timeout"`
-	RuleListPath    string `mapstructure:"RuleListPath"`
+	APIHost      string `mapstructure:"ApiHost"`
+	NodeID       int    `mapstructure:"NodeID"`
+	Key          string `mapstructure:"ApiKey"`
+	Timeout      int    `mapstructure:"Timeout"`
+	RuleListPath string `mapstructure:"RuleListPath"`
 }
 
 func HTTPHeader(path, host string) json.RawMessage {

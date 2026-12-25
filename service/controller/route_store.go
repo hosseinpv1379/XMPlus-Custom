@@ -25,9 +25,6 @@ type routeRecord struct {
 const routeCommit = ".routing.json"
 
 func (c *Controller) routeBinding() string {
-	if api.Reference(c.clientInfo.Key) {
-		return api.Binding(c.clientInfo.Key)
-	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s", c.clientInfo.NodeID, c.clientInfo.APIHost, c.config.RoutingToken))))
 }
 

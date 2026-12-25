@@ -18,6 +18,7 @@ import (
 
 // Exercise the actual YAML -> Manager -> API -> dynamically registered user path.
 func TestPanelStartup(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { panelStartup(t, "direct-key") })
 	t.Run("legacy", func(t *testing.T) { panelStartup(t, "dummy") })
 	t.Run("scoped", func(t *testing.T) { panelStartup(t, "xm3_"+strings.Repeat("a", 64)) })
 }
@@ -36,12 +37,16 @@ func panelStartup(t *testing.T, key string) {
 	acked := make(chan string, 1)
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if key == "dummy" && r.URL.Query().Get("key") != key || key != "dummy" && (r.Header.Get("X-XM-Node-Key") != key || r.URL.Query().Has("key")) {
+		if (key == "direct-key" || key == "dummy") && r.URL.Query().Get("key") != key || key != "direct-key" && key != "dummy" && (r.Header.Get("X-XM-Node-Key") != key || r.URL.Query().Has("key")) {
 			http.Error(w, "bad key", 403)
 			return
 		}
 		switch r.URL.Path {
 		case "/api/server/7":
+			if key == "direct-key" {
+				fmt.Fprintf(w, `{"server":{"type":"Vless","listeningport":"%d","listenip":"127.0.0.1","security":"none","networkSettings":{"transport":"tcp","encryption":"none"},"socketSettings":[],"securitySettings":[]},"rules":[]}`, port)
+				return
+			}
 			fmt.Fprintf(w, `{"server":{"type":"Vless","listeningport":"%d","listenip":"127.0.0.1","security":"none","networkSettings":{"transport":"xhttp","mode":"auto","path":"/test","encryption":"mlkem768x25519plus.native.0rtt.%s"},"socketSettings":[],"securitySettings":[]},"rules":[]}`, port, enc(k.PublicKey().Bytes()))
 		case "/api/routing/7":
 			if r.Header.Get("X-XM-Token") != "isolated-secret" {
@@ -82,6 +87,13 @@ Nodes:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if key == "direct-key" {
+		v = viper.New()
+		v.SetConfigType("yaml")
+		if err = v.ReadConfig(strings.NewReader(fmt.Sprintf("Nodes: [{ApiConfig: {ApiHost: '%s', ApiKey: '%s', NodeID: 7}}]", panel.URL, key))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var cfg Config
 	if err = v.Unmarshal(&cfg); err != nil {
 		t.Fatal(err)
@@ -99,6 +111,9 @@ Nodes:
 		t.Fatal("subscription not installed")
 	}
 
+	if key == "direct-key" {
+		return
+	}
 	select {
 	case got := <-acked:
 		if got != "1" {

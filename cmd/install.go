@@ -23,8 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/XMPlusDev/XMPlus/api"
-
 	"github.com/spf13/cobra"
 )
 
@@ -123,9 +121,10 @@ func validToken(v string) bool { _, err := hex.DecodeString(v); return len(v) ==
 
 func (s *setup) post(action string, payload map[string]string) (ticket, error) {
 	var reply ticket
-	ref := payload["api"]
-	if api.Reference(ref) {
+	shared := s.shared || os.Getenv("XMPLUS_SHARED") == "1"
+	if shared {
 		delete(payload, "api")
+		delete(payload, "routing")
 	}
 	buf, err := json.Marshal(payload)
 	if err != nil {
@@ -137,13 +136,12 @@ func (s *setup) post(action string, payload map[string]string) (ticket, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-XM-Install", s.token)
-	if api.Reference(ref) {
+	if shared && (action == "apply" || action == "remove") {
 		panel, e := readPanel(filepath.Dir(s.dir))
 		if e != nil || panel.Origin != s.base {
 			return reply, badHostConfig
 		}
 		req.Header.Set("X-XM-Panel-Key", panel.Key)
-		req.Header.Set("X-XM-Registration", ref)
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
@@ -301,18 +299,13 @@ func (s *setup) install() (err error) {
 		reason = "key_mismatch"
 		return e
 	}
-	var keys [64]byte
-	size := 64
-	if shared {
-		size = 32
-	}
-	if _, e = rand.Read(keys[:size]); e != nil {
-		return e
-	}
-	keyField, apiKey := "RegistrationID", "ref_"+hex.EncodeToString(keys[:32])
-	route := ""
+	apiKey, route := "", ""
 	if !shared {
-		keyField, apiKey = "ApiKey", "xm3_"+hex.EncodeToString(keys[:32])
+		var keys [64]byte
+		if _, e = rand.Read(keys[:]); e != nil {
+			return e
+		}
+		apiKey = "xm3_" + hex.EncodeToString(keys[:32])
 		route = hex.EncodeToString(keys[32:])
 	}
 	cert := map[string]string{"Email": t.Email, "CertFile": fmt.Sprintf("/etc/XMPlus/certs/%d.crt", s.id), "KeyFile": fmt.Sprintf("/etc/XMPlus/certs/%d.key", s.id)}
@@ -327,11 +320,13 @@ func (s *setup) install() (err error) {
 	// The supervisor and panel recovery tools require a private JSON registration.
 	// Shared workers load their editable settings from the host YAML.
 	control := map[string]any{"VLESSDecryption": secret, "EnableFallback": false, "CertConfig": cert, "IPLimit": map[string]bool{"Enable": false}}
+	settings := map[string]any{"ApiHost": s.base, "NodeID": s.id, "Timeout": 30, "RuleListPath": rulePath}
 	if !shared {
+		settings["ApiKey"] = apiKey
 		control["RoutingToken"] = route
 	}
 	config := map[string]any{"Log": map[string]string{"Level": "warning"}, "Nodes": []any{map[string]any{
-		"ApiConfig":        map[string]any{"ApiHost": s.base, keyField: apiKey, "NodeID": s.id, "Timeout": 30, "RuleListPath": rulePath},
+		"ApiConfig":        settings,
 		"ControllerConfig": control,
 	}}}
 	content, e := json.MarshalIndent(config, "", "  ")

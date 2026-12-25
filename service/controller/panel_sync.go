@@ -123,7 +123,7 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 	}
 	base.Path += fmt.Sprintf("/api/routing/%d", c.clientInfo.NodeID)
 	scoped := api.Managed(c.clientInfo.Key)
-	if !scoped {
+	if !scoped && base.Scheme != "https" {
 		base.RawQuery = url.Values{"key": {c.clientInfo.Key}}.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", base.String(), nil)
@@ -133,7 +133,10 @@ func (c *Controller) syncRouting(ctx context.Context) error {
 	if scoped {
 		api.ManagementHeaders(req, c.clientInfo.Key)
 	}
-	if !api.Reference(c.clientInfo.Key) {
+	if !scoped && base.Scheme == "https" {
+		req.Header.Set("X-XM-Panel-Key", c.clientInfo.Key)
+	}
+	if c.config.RoutingToken != "" && !api.Shared(c.clientInfo.Key) {
 		req.Header.Set("X-XM-Token", c.config.RoutingToken)
 	}
 	if c.dispatcher != nil {

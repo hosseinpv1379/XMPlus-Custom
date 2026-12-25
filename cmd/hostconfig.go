@@ -12,8 +12,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/XMPlusDev/XMPlus/api"
-
 	"github.com/XMPlusDev/XMPlus/files"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -132,19 +130,12 @@ func registration(dir string) (map[string]any, error) {
 	n := doc.Nodes[0]
 	a, _ := n["ApiConfig"].(map[string]any)
 	c, _ := n["ControllerConfig"].(map[string]any)
-	key, _ := a["ApiKey"].(string)
-	if ref, ok := a["RegistrationID"].(string); ok {
-		if key != "" || !api.Reference(ref) {
-			return nil, badHostConfig
-		}
-		key = ref
-	}
 	host, _ := a["ApiHost"].(string)
 	id := filepath.Base(dir)
-	if _, err := newSetup(host, id, strings.TrimPrefix(strings.TrimPrefix(key, "ref_"), "xm3_")); err != nil || !api.Managed(key) || fmt.Sprint(a["NodeID"]) != id || c == nil {
+	if _, err := panelSetup(host, id); err != nil || fmt.Sprint(a["NodeID"]) != id || c == nil {
 		return nil, badHostConfig
 	}
-	a["RegistrationID"] = "ref_" + api.Binding(key)
+	delete(a, "RegistrationID")
 	delete(a, "ApiKey")
 	return n, nil
 }
@@ -160,7 +151,7 @@ func importEntry(template []byte, node map[string]any) (*yaml.Node, error) {
 	}
 	entry := samples[0]
 	c := node["ControllerConfig"].(map[string]any)
-	delete(node["ApiConfig"].(map[string]any), "RegistrationID")
+
 	delete(c, "RoutingToken")
 	delete(c, "VLESSDecryption")
 	var incoming yaml.Node
@@ -358,14 +349,12 @@ func workerConfig(dir string) (*viper.Viper, error) {
 		if err != nil || host == nil || host.Value != panel.Origin || host.Value != registrationAPI["ApiHost"] || key == nil || key.Value != panel.Key {
 			return nil, badHostConfig
 		}
-		// Keep internal lifecycle authorization out of the editable YAML.
-		var credentials yaml.Node
-		if credentials.Encode(map[string]any{"ManagementToken": registrationAPI["RegistrationID"]}) != nil {
-			return nil, badHostConfig
-		}
-		overlay(a, &credentials)
 		c := field(entry, "ControllerConfig")
-		if c == nil || c.Kind != yaml.MappingNode {
+		if c == nil {
+			c = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			entry.Content = append(entry.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "ControllerConfig"}, c)
+		}
+		if c.Kind != yaml.MappingNode {
 			return nil, badHostConfig
 		}
 		local := private["ControllerConfig"].(map[string]any)

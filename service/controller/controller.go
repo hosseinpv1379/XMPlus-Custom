@@ -71,6 +71,10 @@ func New(server *core.Instance, api api.API, config *Config) *Controller {
 // Start implement the Start() function of the service interface
 func (c *Controller) Start() error {
 	c.clientInfo = c.apiClient.Describe()
+	if c.config.CertConfig == nil {
+		base := fmt.Sprintf("/etc/XMPlus/certs/%d", c.clientInfo.NodeID)
+		c.config.CertConfig = &mylego.CertConfig{CertFile: base + ".crt", KeyFile: base + ".key"}
+	}
 
 	// First fetch Node Info
 	newNodeInfo, err := c.apiClient.GetNodeInfo()
@@ -117,7 +121,7 @@ func (c *Controller) Start() error {
 		return err
 	}
 
-	if c.config.RoutingToken != "" || api.Reference(c.clientInfo.Key) {
+	if c.config.RoutingToken != "" || api.Shared(c.clientInfo.Key) || (!api.Managed(c.clientInfo.Key) && strings.HasPrefix(c.clientInfo.APIHost, "https://")) {
 		c.startRouting()
 	}
 	err = c.addNewSubscription(subscriptionInfo, newNodeInfo)

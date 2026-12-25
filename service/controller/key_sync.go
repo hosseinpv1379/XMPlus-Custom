@@ -81,8 +81,8 @@ func prepareKeyFile(path string, info api.ClientInfo, old, next string) (string,
 	var cfg struct {
 		Nodes []struct {
 			ApiConfig struct {
-				ApiHost, ApiKey, RegistrationID string
-				NodeID                          int
+				ApiHost, ApiKey string
+				NodeID          int
 			}
 			ControllerConfig struct{ VLESSDecryption string }
 		}
@@ -91,14 +91,7 @@ func prepareKeyFile(path string, info api.ClientInfo, old, next string) (string,
 		return "", invalid
 	}
 	n := cfg.Nodes[0]
-	if api.Reference(info.Key) {
-		if n.ApiConfig.RegistrationID != "" {
-			n.ApiConfig.ApiKey = n.ApiConfig.RegistrationID
-		} else if strings.HasPrefix(n.ApiConfig.ApiKey, "xm3_") {
-			n.ApiConfig.ApiKey = "ref_" + api.Binding(n.ApiConfig.ApiKey)
-		}
-	}
-	if n.ApiConfig.NodeID != info.NodeID || n.ApiConfig.ApiHost != info.APIHost || n.ApiConfig.ApiKey != info.Key || keyValue(n.ControllerConfig.VLESSDecryption) != old {
+	if n.ApiConfig.NodeID != info.NodeID || n.ApiConfig.ApiHost != info.APIHost || (!api.Shared(info.Key) && n.ApiConfig.ApiKey != info.Key) || keyValue(n.ControllerConfig.VLESSDecryption) != old {
 		return "", invalid
 	}
 	var doc map[string]any

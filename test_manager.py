@@ -168,12 +168,16 @@ class Manager(unittest.TestCase):
         self.assertEqual(previous[cfg],raw)
         entry=json.loads(cfg.read_bytes())['Nodes'][0]
         self.assertNotIn('ApiKey',entry['ApiConfig'])
-        self.assertEqual(entry['ApiConfig']['RegistrationID'],'ref_'+i.hashlib.sha256(api['ApiKey'].encode()).hexdigest())
+        self.assertNotIn('RegistrationID',entry['ApiConfig'])
         del ctrl['RoutingToken']
         self.assertEqual(entry['ControllerConfig'],ctrl)
         again={}
         i.migrate_registrations(again)
         self.assertFalse(again)
+        entry['ApiConfig']['RegistrationID']='ref_'+'c'*64
+        cfg.write_text(json.dumps(dict(Nodes=[entry])))
+        i.migrate_registrations(again)
+        self.assertNotIn('RegistrationID',cfg.read_text())
 
     def test_backup(self):
         i.bootstrap()

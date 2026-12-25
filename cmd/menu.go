@@ -14,8 +14,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/XMPlusDev/XMPlus/api"
-
 	"github.com/spf13/cobra"
 )
 
@@ -83,8 +81,8 @@ func readNodes(home string, active bool) ([]localNode, error) {
 		var doc struct {
 			Nodes []struct {
 				ApiConfig struct {
-					NodeID                          int
-					ApiHost, ApiKey, RegistrationID string
+					NodeID          int
+					ApiHost, ApiKey string
 				}
 			}
 		}
@@ -93,10 +91,7 @@ func readNodes(home string, active bool) ([]localNode, error) {
 			if e == nil && json.Unmarshal(data, &doc) == nil && len(doc.Nodes) == 1 {
 				a := doc.Nodes[0].ApiConfig
 				token, ok := strings.CutPrefix(a.ApiKey, "xm3_")
-				if a.ApiKey == "" && api.Reference(a.RegistrationID) {
-					token, ok = a.RegistrationID[4:], true
-				}
-				if _, e := newSetup(a.ApiHost, d.Name(), token); ok && e == nil && a.NodeID == n.id {
+				if _, e := panelSetup(a.ApiHost, d.Name()); e == nil && a.NodeID == n.id && (has(".shared") || ok && validToken(token)) {
 					n.origin = a.ApiHost
 					n.state = "Legacy or unmanaged"
 					if has(".shared") {
@@ -179,12 +174,6 @@ func manageLocal(origin, id, mode, panelKey string) error {
 		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			return err
 		}
-		node, err := registration(s.dir)
-		if err != nil {
-			return err
-		}
-		key := node["ApiConfig"].(map[string]any)["RegistrationID"].(string)
-		s.token = api.Binding(key)
 		return s.detach()
 	}
 	return errors.New("unknown node operation")

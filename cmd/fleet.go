@@ -64,16 +64,13 @@ func startFleet(config *manager.Config) {
 		return
 	}
 	a := *n.ApiConfig
-	if os.Getenv("XMPLUS_SHARED") == "1" {
-		a.Key = a.ManagementToken
-	}
 	id := strconv.Itoa(a.NodeID)
 	wd, _ := os.Getwd()
-	if !api.Managed(a.Key) || !validToken(a.Key[4:]) || wd != "/etc/XMPlus/"+id || cfgFile != wd+"/config.yml" {
+	if !api.Managed(a.Key) || wd != "/etc/XMPlus/"+id || cfgFile != wd+"/config.yml" {
 		return
 	}
 	origin := strings.TrimSuffix(a.APIHost, "/")
-	s, e := newSetup(origin, id, a.Key[4:])
+	s, e := panelSetup(origin, id)
 	if e != nil || (s.executable != "/usr/local/bin/XMPlus-"+id && !(os.Getenv("XMPLUS_SHARED") == "1" && s.executable == "/usr/local/bin/XMPlus")) {
 		return
 	}
@@ -179,8 +176,8 @@ func (s *setup) detach() error {
 	var doc struct {
 		Nodes []struct {
 			ApiConfig struct {
-				NodeID                          int
-				ApiHost, ApiKey, RegistrationID string
+				NodeID          int
+				ApiHost, ApiKey string
 			}
 		}
 	}
@@ -189,14 +186,10 @@ func (s *setup) detach() error {
 		return bad
 	}
 	a := doc.Nodes[0].ApiConfig
-	if shared {
-		node, err := registration(s.dir)
-		if err != nil {
-			return bad
-		}
-		a.ApiKey = node["ApiConfig"].(map[string]any)["RegistrationID"].(string)
+	if a.NodeID != s.id || a.ApiHost != s.base {
+		return bad
 	}
-	if a.NodeID != s.id || a.ApiHost != s.base || !api.Managed(a.ApiKey) || !validToken(a.ApiKey[4:]) || api.Binding(a.ApiKey) != s.token {
+	if !shared && (!strings.HasPrefix(a.ApiKey, "xm3_") || !validToken(a.ApiKey[4:]) || api.Binding(a.ApiKey) != s.token) {
 		return bad
 	}
 	var random [12]byte
@@ -212,7 +205,7 @@ func (s *setup) detach() error {
 			worker("start", s.id)
 			return e
 		}
-		if _, e = s.post("remove", map[string]string{"api": a.ApiKey}); e != nil {
+		if _, e = s.post("remove", map[string]string{}); e != nil {
 			os.Rename(s.dir+suffix, s.dir)
 			worker("start", s.id)
 		} else if err := syncHost(filepath.Dir(s.dir)); err != nil {

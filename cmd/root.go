@@ -73,14 +73,29 @@ func getConfig() (*viper.Viper, error) {
 		log.Panicf("Config file error: %s \n", err)
 	}
 
-	// Do not send a managed panel key through the legacy query-key client
-	// if the YAML was copied or its private registration is missing.
-	if data, err := os.ReadFile(config.ConfigFileUsed()); err != nil || strings.HasPrefix(string(data), configHeader) {
-		return nil, badHostConfig
-	}
 	config.WatchConfig() // Watch the config
 
 	return config, nil
+}
+
+// Plain YAML runs directly even if a previous managed installation left panel settings.
+func useSupervisor(home string) bool {
+	if _, err := os.Lstat(filepath.Join(home, ".panel.json")); os.IsNotExist(err) {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "config.yml"))
+	if err != nil {
+		return true
+	}
+	if !strings.HasPrefix(string(raw), configHeader) {
+		return false
+	}
+	root, err := parseHost(raw)
+	if err != nil || len(field(root, "Nodes").Content) == 0 {
+		return true
+	}
+	markers, _ := filepath.Glob(filepath.Join(home, "*", ".shared"))
+	return len(markers) > 0 || strings.Contains(string(raw), "# Managed node ")
 }
 
 func run() error {
@@ -98,7 +113,7 @@ func run() error {
 		name = "config.yml"
 	}
 	if abs, err := filepath.Abs(name); err == nil && abs == nodeHome+"/config.yml" {
-		if _, err := os.Lstat(nodeHome + "/.panel.json"); !os.IsNotExist(err) {
+		if useSupervisor(nodeHome) {
 			if !regular(abs) {
 				return badHostConfig
 			}
@@ -114,7 +129,7 @@ func run() error {
 		return fmt.Errorf("Parse config file %v failed: %s \n", cfgFile, err)
 	}
 
-	if managerConfig.LogConfig.Level == "debug" {
+	if managerConfig.LogConfig != nil && managerConfig.LogConfig.Level == "debug" {
 		log.SetReportCaller(true)
 	}
 
@@ -132,7 +147,7 @@ func run() error {
 				log.Panicf("Parse config file %v failed: %s \n", cfgFile, err)
 			}
 
-			if managerConfig.LogConfig.Level == "debug" {
+			if managerConfig.LogConfig != nil && managerConfig.LogConfig.Level == "debug" {
 				log.SetReportCaller(true)
 			}
 

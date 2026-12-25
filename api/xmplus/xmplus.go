@@ -48,17 +48,19 @@ func New(apiConfig *api.Config) *APIClient {
 	})
 	client.SetBaseURL(apiConfig.APIHost)
 
-	controlKey := apiConfig.Key
 	if os.Getenv("XMPLUS_SHARED") == "1" {
 		panelKey := os.Getenv("XMPLUS_PANEL_KEY")
-		controlKey = apiConfig.ManagementToken
-		if apiConfig.APIHost != os.Getenv("XMPLUS_ORIGIN") || !strings.HasPrefix(apiConfig.APIHost, "https://") || panelKey == "" || apiConfig.Key != panelKey || !api.Reference(controlKey) {
+
+		if apiConfig.APIHost != os.Getenv("XMPLUS_ORIGIN") || !strings.HasPrefix(apiConfig.APIHost, "https://") || panelKey == "" || apiConfig.Key != panelKey {
 			log.Panic("Invalid shared panel configuration")
 		}
 		client.SetHeader("X-XM-Panel-Key", apiConfig.Key)
 		client.SetRedirectPolicy(resty.NoRedirectPolicy())
 	} else if strings.HasPrefix(apiConfig.Key, "xm3_") && len(apiConfig.Key) == 68 {
 		client.SetHeader("X-XM-Node-Key", apiConfig.Key)
+		client.SetRedirectPolicy(resty.NoRedirectPolicy())
+	} else if strings.HasPrefix(apiConfig.APIHost, "https://") {
+		client.SetHeader("X-XM-Panel-Key", apiConfig.Key)
 		client.SetRedirectPolicy(resty.NoRedirectPolicy())
 	} else {
 		client.SetQueryParam("key", apiConfig.Key)
@@ -69,7 +71,7 @@ func New(apiConfig *api.Config) *APIClient {
 	apiClient := &APIClient{
 		client:           client,
 		NodeID:           apiConfig.NodeID,
-		Key:              controlKey,
+		Key:              apiConfig.Key,
 		APIHost:          apiConfig.APIHost,
 		LastReportOnline: make(map[int]int),
 		eTags:            make(map[string]string),
@@ -119,7 +121,7 @@ func (c *APIClient) Describe() api.ClientInfo {
 }
 
 func (c *APIClient) Debug() {
-	if os.Getenv("XMPLUS_SHARED") != "1" {
+	if os.Getenv("XMPLUS_SHARED") != "1" && !strings.HasPrefix(c.APIHost, "https://") {
 		c.client.SetDebug(true)
 	}
 }
