@@ -21,18 +21,20 @@ type managedPeer struct {
 	KeepAlive    uint16   `json:"keepAlive,omitempty"`
 }
 type managedSettings struct {
-	Engine    string        `json:"engine"`
-	SecretKey string        `json:"secretKey"`
-	Address   []string      `json:"address"`
-	MTU       int           `json:"mtu"`
-	Peers     []managedPeer `json:"peers"`
+	AutoRecover bool          `json:"autoRecover,omitempty"`
+	Engine      string        `json:"engine"`
+	SecretKey   string        `json:"secretKey"`
+	Address     []string      `json:"address"`
+	MTU         int           `json:"mtu"`
+	Peers       []managedPeer `json:"peers"`
 }
 type managedPlan struct {
-	config    wgtypes.Config
-	addresses []netip.Addr
-	prefixes  []netip.Prefix
-	mtu       int
-	endpoints []string
+	autoRecover bool
+	config      wgtypes.Config
+	addresses   []netip.Addr
+	prefixes    []netip.Prefix
+	mtu         int
+	endpoints   []string
 }
 
 var invalidWG = errors.New("wg-settings")
@@ -54,7 +56,7 @@ func parseManaged(raw json.RawMessage) (*managedPlan, error) {
 	if s.MTU < 1280 || s.MTU > 9000 {
 		return nil, invalidWG
 	}
-	plan := &managedPlan{mtu: s.MTU, config: wgtypes.Config{PrivateKey: &key, ReplacePeers: true}}
+	plan := &managedPlan{autoRecover: s.AutoRecover, mtu: s.MTU, config: wgtypes.Config{PrivateKey: &key, ReplacePeers: true}}
 	local := map[netip.Addr]bool{}
 	families := map[int]bool{}
 	for _, a := range s.Address {
@@ -131,4 +133,25 @@ func (p *managedPlan) resolve(ctx context.Context) error {
 		p.config.Peers[i].Endpoint = &net.UDPAddr{IP: ip.AsSlice(), Port: n}
 	}
 	return nil
+}
+
+// A missing sample is not a failed handshake. Count only complete, failed checks.
+type recoveryState struct {
+	started, attempted time.Time
+	failures           int
+	result             int64
+}
+
+func (r *recoveryState) due(now time.Time, enabled, reachable bool, handshake int64) bool {
+	if !enabled || reachable || handshake < 0 || (handshake > 0 && now.Sub(time.Unix(handshake, 0)) < 5*time.Minute) {
+		r.failures = 0
+		return false
+	}
+	r.failures++
+	if r.failures < 3 || now.Sub(r.started) < 5*time.Minute || now.Sub(r.attempted) < 15*time.Minute {
+		return false
+	}
+	r.attempted = now
+	r.failures = 0
+	return true
 }

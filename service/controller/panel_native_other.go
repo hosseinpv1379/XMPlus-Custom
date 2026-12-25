@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"github.com/XMPlusDev/XMPlus/app/xdispatcher"
 )
@@ -15,3 +16,5 @@ func (c *Controller) prepareManaged(g *xdispatcher.Generation, entries []managed
 	}
 	return nil
 }
+
+func nativeInspector(string) func(context.Context, bool) (int64, int64) { return nil }

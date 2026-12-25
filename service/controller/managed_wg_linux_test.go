@@ -83,6 +83,9 @@ func TestManagedKernelPair(t *testing.T) {
 	tcp, err := client.dial(ctx, xnet.Network_TCP, netip.MustParseAddrPort("10.55.1.1:8080"))
 	check(t, err)
 	defer tcp.Close()
+	if client.handshake() <= 0 {
+		t.Fatal("missing peer handshake inside tunnel")
+	}
 	u, err := client.dial(ctx, xnet.Network_UDP, netip.MustParseAddrPort("[fd12::1]:8080"))
 	check(t, err)
 	defer u.Close()

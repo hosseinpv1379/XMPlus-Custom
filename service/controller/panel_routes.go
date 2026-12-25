@@ -60,7 +60,7 @@ var outboundFields = map[string]string{
 	"trojan":      "address port password servers",
 	"shadowsocks": "address port method password servers",
 	"vmess":       "address port id security vnext",
-	"wireguard":   "secretKey address peers mtu reserved noKernelTun domainStrategy engine interface",
+	"wireguard":   "secretKey address peers mtu reserved noKernelTun domainStrategy engine interface autoRecover",
 }
 
 // Limit the panel to network configuration. Never load local files, invoke
@@ -187,12 +187,26 @@ func (c *Controller) compileRoutes(raw json.RawMessage) (result *xdispatcher.Gen
 		}
 		cfg := conf.OutboundDetourConfig{Tag: fmt.Sprintf("panel-%d-%s", c.clientInfo.NodeID, o.Tag), Protocol: o.Protocol, Settings: &o.Settings}
 		if o.Protocol == "wireguard" {
-			var mode struct{ Engine string }
+			var mode struct {
+				Engine, Interface string
+				AutoRecover       *bool
+			}
 			if json.Unmarshal(o.Settings, &mode) != nil {
 				return nil, bad
 			}
+			if g.WireGuard == nil {
+				g.WireGuard = make(map[string]xdispatcher.WGCheck)
+			}
+			check := xdispatcher.WGCheck{Index: i}
+			if mode.Engine == "native" {
+				check.Inspect = nativeInspector(mode.Interface)
+			}
+			g.WireGuard[o.Tag] = check
+			if mode.AutoRecover != nil && mode.Engine != "managed" {
+				return nil, bad
+			}
 			if mode.Engine == "managed" {
-				if len(o.Stream) > 0 || !allowedFields(o.Settings, "engine secretKey address mtu peers") {
+				if len(o.Stream) > 0 || !allowedFields(o.Settings, "engine secretKey address mtu peers autoRecover") {
 					return nil, bad
 				}
 				managed = append(managed, managedEntry{o.Tag, o.Settings, i + 1})

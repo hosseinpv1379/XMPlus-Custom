@@ -16,6 +16,7 @@ type Generation struct {
 	Pools     map[string]*Pool
 	Monitor   Monitor
 	ProbeTags []string
+	WireGuard map[string]WGCheck
 	active    sync.WaitGroup
 	// Release isolated tunnels immediately when their policy is withdrawn.
 	Retire func()

@@ -68,3 +68,20 @@ func TestProbeThroughHandler(t *testing.T) {
 		t.Fatal("expected 204")
 	}
 }
+
+func TestExitSamples(t *testing.T) {
+	for _, s := range []string{"127.0.0.1", "10.0.0.1", "::1", "not an IP", "<html>"} {
+		if publicIP(s) != "" {
+			t.Fatal("invalid address accepted")
+		}
+	}
+	if publicIP(" 1.1.1.1\n") != "1.1.1.1" || publicIP("2606:4700:4700::1111") == "" {
+		t.Fatal("missing exit IP")
+	}
+	m := Monitor{last: time.Now(), wireguard: map[int]WGSample{2: {IP: "1.1.1.1", Handshake: 42}}}
+	_, _, _, snapshot := m.Snapshot()
+	delete(snapshot, 2)
+	if m.wireguard[2].Handshake != 42 {
+		t.Fatal("snapshot changed live data")
+	}
+}

@@ -3,9 +3,12 @@ package xdispatcher
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,7 +27,19 @@ type Pool struct {
 	cursor int
 }
 
+// Handshake is the newest peer Unix timestamp, zero for never and -1 for unavailable.
+type WGSample struct {
+	Handshake int64
+	IP        string
+	Recovery  int64 // signed Unix timestamp, negative for a failed attempt
+}
+type WGCheck struct {
+	Index   int
+	Inspect func(context.Context, bool) (int64, int64)
+}
+
 type Monitor struct {
+	wireguard map[int]WGSample
 	mu        sync.Mutex
 	latency   map[string]int
 	last      time.Time
@@ -61,14 +76,15 @@ func (m *Monitor) choose(p *Pool) string {
 	return best
 }
 
-func (m *Monitor) Snapshot() (map[string]int, int, string) {
+func (m *Monitor) Snapshot() (map[string]int, int, string, map[int]WGSample) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.last.IsZero() {
-		return nil, -1, ""
+		return nil, -1, "", nil
 	}
-	return maps.Clone(m.latency), int(time.Since(m.last).Seconds()), m.completed
+	return maps.Clone(m.latency), int(time.Since(m.last).Seconds()), m.completed, maps.Clone(m.wireguard)
 }
+
 func (m *Monitor) Test(id string) {
 	select {
 	case m.trigger <- id:
@@ -79,6 +95,11 @@ func (m *Monitor) Test(id string) {
 // Each check uses the exact private handler, including its authentication,
 // transport and TLS settings. No probe target or URL comes from the panel.
 func probe(ctx context.Context, h outbound.Handler, host string, tlsConfig *tls.Config) bool {
+	code, _ := exitRequest(ctx, h, host, "/generate_204", tlsConfig)
+	return code == 204
+}
+
+func exitRequest(ctx context.Context, h outbound.Handler, host, path string, tlsConfig *tls.Config) (int, string) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	dest := xnet.TCPDestination(xnet.DomainAddress(host), 443)
@@ -94,16 +115,49 @@ func probe(ctx context.Context, h outbound.Handler, host string, tlsConfig *tls.
 	tr := &http.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true, MaxResponseHeaderBytes: 16384, DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return cnc.NewConnection(cnc.ConnectionInputMulti(w), cnc.ConnectionOutputMulti(down)), nil
 	}}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+host+"/generate_204", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+host+path, nil)
 	if err != nil {
-		return false
+		return 0, ""
 	}
 	res, err := tr.RoundTrip(req)
 	if err != nil {
-		return false
+		return 0, ""
 	}
-	res.Body.Close()
-	return res.StatusCode == 204
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return res.StatusCode, ""
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 4097))
+	if err != nil || len(body) > 4096 {
+		return 0, ""
+	}
+	return 200, string(body)
+}
+
+func publicIP(value string) string {
+	ip, err := netip.ParseAddr(strings.TrimSpace(value))
+	ip = ip.Unmap()
+	if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return ""
+	}
+	return ip.String()
+}
+
+// Use only fixed HTTPS endpoints through the selected handler, without redirects.
+func exitIP(ctx context.Context, h outbound.Handler) string {
+	if code, body := exitRequest(ctx, h, "www.cloudflare.com", "/cdn-cgi/trace", nil); code == 200 {
+		for _, line := range strings.Split(body, "\n") {
+			if v, ok := strings.CutPrefix(line, "ip="); ok {
+				if ip := publicIP(v); ip != "" {
+					return ip
+				}
+			}
+		}
+	}
+	if code, body := exitRequest(ctx, h, "api64.ipify.org", "/", nil); code == 200 {
+		return publicIP(body)
+	}
+	return ""
 }
 
 func measure(ctx context.Context, h outbound.Handler) int {
@@ -129,6 +183,7 @@ func (g *Generation) StartMonitor(tags []string) {
 	m.done = make(chan struct{})
 	m.cancel = cancel
 	m.latency = make(map[string]int)
+	m.wireguard = make(map[int]WGSample)
 	go func() {
 		defer close(m.done)
 		request := ""
@@ -144,9 +199,25 @@ func (g *Generation) StartMonitor(tags []string) {
 				go func() {
 					defer wg.Done()
 					defer func() { <-limit }()
-					ms := measure(ctx, g.Handlers[tag])
+					handler := g.Handlers[tag]
+					ms := measure(ctx, handler)
+					check, wgExit := g.WireGuard[tag]
+					sample := WGSample{Handshake: -1}
+					if wgExit && ctx.Err() == nil {
+						start := time.Now()
+						sample.IP = exitIP(ctx, handler)
+						if sample.IP != "" && ms == 0 {
+							ms = max(1, int(time.Since(start).Milliseconds()))
+						}
+						if check.Inspect != nil && ctx.Err() == nil {
+							sample.Handshake, sample.Recovery = check.Inspect(ctx, ms > 0)
+						}
+					}
 					m.mu.Lock()
 					m.latency[tag] = ms
+					if wgExit {
+						m.wireguard[check.Index] = sample
+					}
 					m.mu.Unlock()
 				}()
 			}

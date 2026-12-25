@@ -112,11 +112,31 @@ func (c *Controller) health() string {
 	}
 	p.sample = now
 	if p.generation != nil {
-		data["latency"], data["age"], data["test"] = p.generation.Monitor.Snapshot()
+		latency, age, test, samples := p.generation.Monitor.Snapshot()
+		data["latency"], data["age"], data["test"] = latency, age, test
+		// Index by outbound position in this exact revision to bound the header size.
+		if len(samples) > 0 {
+			wg := make(map[int][]any, len(samples))
+			for tag, check := range p.generation.WireGuard {
+				if s, ok := samples[check.Index]; ok {
+					wg[check.Index] = []any{latency[tag], s.Handshake, s.IP, s.Recovery}
+				}
+			}
+			data["wg"] = wg
+		}
 	}
 	if p.geo.dir != "" {
 		data["geo"] = p.geo
 	}
 	raw, _ := json.Marshal(data)
+	if len(raw) > 5500 && p.generation != nil {
+		// For large policies WG latencies already travel in the compact samples.
+		if latency, ok := data["latency"].(map[string]int); ok {
+			for tag := range p.generation.WireGuard {
+				delete(latency, tag)
+			}
+			raw, _ = json.Marshal(data)
+		}
+	}
 	return base64.StdEncoding.EncodeToString(raw)
 }

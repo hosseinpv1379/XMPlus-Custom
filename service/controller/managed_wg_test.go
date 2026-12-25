@@ -44,3 +44,44 @@ func TestManagedWireGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryPolicy(t *testing.T) {
+	start := time.Unix(1800000000, 0)
+	r := recoveryState{started: start}
+	now := start.Add(5 * time.Minute)
+	for i := 0; i < 5; i++ {
+		if r.due(start.Add(time.Minute), true, false, 0) {
+			t.Fatal("early restart")
+		}
+	}
+	for _, tc := range []struct {
+		enabled, online bool
+		handshake       int64
+	}{
+		{false, false, 0}, {true, true, 0}, {true, false, -1}, {true, false, now.Unix() - 60},
+	} {
+		if r.due(now, tc.enabled, tc.online, tc.handshake) || r.failures != 0 {
+			t.Fatal("unexpected recovery", tc)
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		if r.due(now, true, false, 0) != (i == 3) {
+			t.Fatal("failure threshold", i)
+		}
+	}
+	for i := 1; i < 15; i++ {
+		if r.due(now.Add(time.Duration(i)*time.Minute), true, false, 0) {
+			t.Fatal("cooldown")
+		}
+	}
+	if !r.due(now.Add(15*time.Minute), true, false, start.Unix()) {
+		t.Fatal("expected retry")
+	}
+	s := testWGSettings(t)
+	s.AutoRecover = true
+	raw, _ := json.Marshal(s)
+	plan, err := parseManaged(raw)
+	if err != nil || !plan.autoRecover {
+		t.Fatal("managed recovery option", err)
+	}
+}
