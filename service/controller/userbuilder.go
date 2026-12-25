@@ -138,7 +138,11 @@ func (c *Controller) buildSSPluginUser(subscriptionInfo *[]api.SubscriptionInfo,
 }
 
 func (c *Controller) buildUserTag(subscription *api.SubscriptionInfo) string {
-	return fmt.Sprintf("%s|%s|%d", c.Tag, subscription.Email, subscription.UID)
+	return userTag(c.Tag, subscription)
+}
+
+func userTag(tag string, subscription *api.SubscriptionInfo) string {
+	return fmt.Sprintf("%s|%s|%d", tag, subscription.Email, subscription.UID)
 }
 
 func (c *Controller) checkShadowsocksPassword(password string, method string) (string, error) {

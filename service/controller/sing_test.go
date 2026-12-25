@@ -145,6 +145,13 @@ func TestSingRoundTrip(t *testing.T) {
 					data := make([]byte, 5)
 					_, e = io.ReadFull(conn, data)
 					check(t, e)
+					for range 2 {
+						devices, err := c.GetOnlineDevice(c.Tag)
+						check(t, err)
+						if len(*devices) != 1 || (*devices)[0] != (api.OnlineIP{UID: 1, IP: "127.0.0.1"}) {
+							t.Fatalf("%s missing active IP: %v", a.Network(), *devices)
+						}
+					}
 					if a.Network() == "tcp" {
 						users = append(users, api.SubscriptionInfo{UID: 2, Email: "new@example.org", UUID: "dc64f7e0-96ab-4743-8a26-98c05298a222"})
 						var second net.Conn

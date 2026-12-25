@@ -5,6 +5,7 @@ import (
 	"log"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/XMPlusDev/XMPlus/api"
@@ -24,6 +25,8 @@ import (
 )
 
 type Controller struct {
+	snapshotMu       sync.RWMutex
+	retryOnline      []api.OnlineIP
 	sing             singListeners
 	smart            map[api.SmartPort]string
 	panel            routingSync
@@ -295,9 +298,11 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 			}
 
 			// Add new tag
+			c.snapshotMu.Lock()
 			c.nodeInfo = newNodeInfo
 			c.recordCertPath()
 			c.Tag = c.buildNodeTag()
+			c.snapshotMu.Unlock()
 			c.moveRouting(c.Tag)
 			err = c.addNewTag(newNodeInfo)
 			if err != nil {
@@ -394,7 +399,9 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 			}
 		}
 	}
+	c.snapshotMu.Lock()
 	c.subscriptionList = newSubscriptionInfo
+	c.snapshotMu.Unlock()
 	c.syncSmart(deleted, added)
 	if err := c.syncSing(len(deleted)+len(added) > 0); err != nil {
 		log.Print(err)
@@ -563,57 +570,69 @@ func compareSubscriptionList(old, new *[]api.SubscriptionInfo) (deleted, added [
 }
 
 func (c *Controller) userInfoMonitor() (err error) {
-	// Get Subscription traffic
-	var subscriptionTraffic []api.SubscriptionTraffic
-	var upCounterList []stats.Counter
-	var downCounterList []stats.Counter
-
-	for _, subscription := range *c.subscriptionList {
-		up, down, upCounter, downCounter := c.getTraffic(c.buildUserTag(&subscription))
-		if up > 0 || down > 0 {
-			subscriptionTraffic = append(subscriptionTraffic, api.SubscriptionTraffic{
-				UID:      subscription.UID,
-				Email:    subscription.Email,
-				Upload:   up,
-				Download: down})
-
-			if upCounter != nil {
-				upCounterList = append(upCounterList, upCounter)
-			}
-			if downCounter != nil {
-				downCounterList = append(downCounterList, downCounter)
-			}
+	// The node and usage timers can overlap. Keep one consistent set of keys
+	// for this report without blocking node refresh during the HTTP request.
+	c.snapshotMu.RLock()
+	tag, users, prefix := c.Tag, c.subscriptionList, c.logPrefix()
+	c.snapshotMu.RUnlock()
+	var traffic []api.SubscriptionTraffic
+	type sample struct {
+		counter stats.Counter
+		bytes   int64
+	}
+	var samples []sample
+	for _, u := range *users {
+		up, down, uc, dc := c.getTraffic(userTag(tag, &u))
+		if up == 0 && down == 0 {
+			continue
+		}
+		traffic = append(traffic, api.SubscriptionTraffic{UID: u.UID, Email: u.Email, Upload: up, Download: down})
+		if uc != nil {
+			samples = append(samples, sample{uc, up})
+		}
+		if dc != nil {
+			samples = append(samples, sample{dc, down})
 		}
 	}
-
-	if len(subscriptionTraffic) > 0 {
-		var err error // Define an empty error
-
-		err = c.apiClient.ReportSubscriptionTraffic(&subscriptionTraffic)
-		// If report traffic error, not clear the traffic
-		if err != nil {
+	if len(traffic) > 0 {
+		if err := c.apiClient.ReportSubscriptionTraffic(&traffic); err != nil {
 			log.Print(err)
 		} else {
-			c.resetTraffic(&upCounterList, &downCounterList)
+			// New bytes may have arrived while waiting for the panel.
+			for _, s := range samples {
+				s.counter.Add(-s.bytes)
+			}
 		}
 	}
 
-	// Report Online info
-	if onlineDevice, err := c.GetOnlineDevice(c.Tag); err != nil {
+	if current, err := c.GetOnlineDevice(tag); err != nil {
 		log.Print(err)
-	} else if len(*onlineDevice) > 0 {
-		if err = c.apiClient.ReportNodeOnlineIPs(onlineDevice); err != nil {
+	} else if len(*current)+len(c.retryOnline) > 0 {
+		// Retry missed short connections once, without double-counting active IPs.
+		seen := make(map[api.OnlineIP]bool)
+		devices := make([]api.OnlineIP, 0, len(*current)+len(c.retryOnline))
+		for _, list := range [][]api.OnlineIP{*current, c.retryOnline} {
+			for _, d := range list {
+				if !seen[d] {
+					seen[d] = true
+					devices = append(devices, d)
+				}
+			}
+		}
+		if err := c.apiClient.ReportNodeOnlineIPs(&devices); err != nil {
+			c.retryOnline = *current
 			log.Print(err)
 		} else {
-			log.Printf("%s Report %d online IPs", c.logPrefix(), len(*onlineDevice))
+			c.retryOnline = nil
+			log.Printf("%s Report %d online IPs", prefix, len(devices))
 		}
 	}
 
 	// Report Illegal user
-	if detectResult, err := c.GetDetectResult(c.Tag); err != nil {
+	if detectResult, err := c.GetDetectResult(tag); err != nil {
 		log.Print(err)
 	} else if len(*detectResult) > 0 {
-		log.Printf("%s blocked %d access by detection rules", c.logPrefix(), len(*detectResult))
+		log.Printf("%s blocked %d access by detection rules", prefix, len(*detectResult))
 	}
 
 	return nil

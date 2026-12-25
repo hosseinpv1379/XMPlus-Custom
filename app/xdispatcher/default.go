@@ -148,7 +148,8 @@ func (*DefaultDispatcher) Close() error {
 	return nil
 }
 
-func (d *DefaultDispatcher) getLink(ctx context.Context, network net.Network) (*transport.Link, *transport.Link, error) {
+func (d *DefaultDispatcher) getLink(ctx context.Context, network net.Network) (*transport.Link, *transport.Link, func(), error) {
+	var release func()
 	opt := pipe.OptionsFromContext(ctx)
 	uplinkReader, uplinkWriter := pipe.New(opt...)
 	downlinkReader, downlinkWriter := pipe.New(opt...)
@@ -171,16 +172,17 @@ func (d *DefaultDispatcher) getLink(ctx context.Context, network net.Network) (*
 
 	if user != nil && len(user.Email) > 0 {
 		// Speed Limit and Device Limit
-		bucket, ok, reject := d.Limiter.GetUserBucket(sessionInbound.Tag, user.Email, sessionInbound.Source.Address.IP().String())
+		bucket, done, reject := d.Limiter.Acquire(sessionInbound.Tag, user.Email, sessionInbound.Source.Address.IP().String())
 		if reject {
 			errors.LogWarning(ctx, "Subscription ", user.Email, " has exceeded allowed IP limit")
 			common.Close(outboundLink.Writer)
 			common.Close(inboundLink.Writer)
 			common.Interrupt(outboundLink.Reader)
 			common.Interrupt(inboundLink.Reader)
-			return nil, nil, errors.New("Subscription ", user.Email, " has exceeded allowed IP limit")
+			return nil, nil, nil, errors.New("Subscription ", user.Email, " has exceeded allowed IP limit")
 		}
-		if ok {
+		release = done
+		if bucket != nil {
 			inboundLink.Writer = d.Limiter.RateWriter(inboundLink.Writer, bucket)
 			outboundLink.Writer = d.Limiter.RateWriter(outboundLink.Writer, bucket)
 		}
@@ -206,7 +208,7 @@ func (d *DefaultDispatcher) getLink(ctx context.Context, network net.Network) (*
 		}
 	}
 
-	return inboundLink, outboundLink, nil
+	return inboundLink, outboundLink, release, nil
 }
 
 func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResult, request session.SniffingRequest, destination net.Destination) bool {
@@ -257,14 +259,15 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 	}
 
 	sniffingRequest := content.SniffingRequest
-	inbound, outbound, err := d.getLink(ctx, destination.Network)
+	inbound, outbound, release, err := d.getLink(ctx, destination.Network)
 	if err != nil {
 		return nil, err
 	}
-	if !sniffingRequest.Enabled {
-		go d.routedDispatch(ctx, outbound, destination)
-	} else {
-		go func() {
+	go func() {
+		if release != nil {
+			defer release()
+		}
+		if sniffingRequest.Enabled {
 			cReader := &cachedReader{
 				reader: outbound.Reader.(*pipe.Reader),
 			}
@@ -283,9 +286,9 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
 					ob.Target = destination
 				}
 			}
-			d.routedDispatch(ctx, outbound, destination)
-		}()
-	}
+		}
+		d.routedDispatch(ctx, outbound, destination)
+	}()
 	return inbound, nil
 }
 
@@ -310,11 +313,14 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
 	// Direct-link inbounds (including VLESS) retain the connection only
 	// until DispatchLink returns. Preserve XMPlus limits before wrapping stats.
 	if in := session.InboundFromContext(ctx); in != nil && in.User != nil && in.User.Email != "" && in.Source.Address != nil && in.Source.Address.Family().IsIP() {
-		bucket, limited, reject := d.Limiter.GetUserBucket(in.Tag, in.User.Email, in.Source.Address.IP().String())
+		bucket, release, reject := d.Limiter.Acquire(in.Tag, in.User.Email, in.Source.Address.IP().String())
 		if reject {
 			return errors.New("device limit exceeded")
 		}
-		if limited {
+		if release != nil {
+			defer release()
+		}
+		if bucket != nil {
 			outbound.Reader = limiter.RateReader(ctx, outbound.Reader, bucket)
 			outbound.Writer = d.Limiter.RateWriter(outbound.Writer, bucket)
 		}

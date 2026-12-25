@@ -51,3 +51,27 @@ func TestDirectPanelAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReportAcknowledgement(t *testing.T) {
+	c := New(&api.Config{NodeID: 7, APIHost: "https://panel.test", Key: "test"})
+	for _, tc := range []struct {
+		status int
+		body   string
+		accept bool
+	}{
+		{400, `{"ret":1}`, false}, {200, `{"ret":0}`, false}, {200, `{}`, false}, {200, `{"ret":1,"data":"ok"}`, true},
+	} {
+		c.client.SetTransport(panelTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
+		}))
+		if err := c.ReportSubscriptionTraffic(&[]api.SubscriptionTraffic{{UID: 23, Upload: 11, Download: 17}}); (err == nil) != tc.accept {
+			t.Fatal("traffic acknowledgement", tc, err)
+		}
+		if err := c.ReportNodeOnlineIPs(&[]api.OnlineIP{{UID: 23, IP: "192.0.2.1"}}); (err == nil) != tc.accept {
+			t.Fatal("online acknowledgement", tc, err)
+		}
+		if (c.LastReportOnline[23] == 1) != tc.accept {
+			t.Fatal("incorrect last accepted device count")
+		}
+	}
+}

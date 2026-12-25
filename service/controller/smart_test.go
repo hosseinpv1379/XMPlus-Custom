@@ -14,10 +14,12 @@ import (
 
 	"github.com/XMPlusDev/XMPlus/api"
 	"github.com/XMPlusDev/XMPlus/api/xmplus"
+	"github.com/XMPlusDev/XMPlus/app/xdispatcher"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/inbound"
+	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf"
 )
@@ -81,6 +83,8 @@ func TestSmartPorts(t *testing.T) {
 	server := instance(t, in, direct)
 	users := []api.SubscriptionInfo{{UID: 1, Email: "node@example.org", UUID: "dc64f7e0-96ab-4743-8a26-98c05298a111"}}
 	c := &Controller{server: server, config: cfg, nodeInfo: n, ibm: server.GetFeature(inbound.ManagerType()).(inbound.Manager), stm: server.GetFeature(stats.ManagerType()).(stats.Manager), Tag: "in", subscriptionList: &users}
+	c.dispatcher = server.GetFeature(routing.DispatcherType()).(*xdispatcher.DefaultDispatcher)
+	check(t, c.AddInboundLimiter(c.Tag, 0, &users, nil))
 	check(t, c.addNewSubscription(&users, n))
 	c.syncSmart(nil, nil)
 	if len(c.smart) != len(kinds)-1 {
@@ -139,6 +143,17 @@ func TestSmartPorts(t *testing.T) {
 			check(t, e)
 		case <-ctx.Done():
 			t.Fatalf("timeout %s %s", typ, network)
+		}
+		for round := 1; round <= 2; round++ {
+			devices, err := c.GetOnlineDevice(c.Tag)
+			check(t, err)
+			if len(*devices) != 1 || (*devices)[0] != (api.OnlineIP{UID: 1, IP: "127.0.0.1"}) {
+				t.Errorf("%s round %d: unexpected online devices %v", kind, round, *devices)
+			}
+		}
+		up, down, _, _ := c.getTraffic(c.buildUserTag(&users[0]))
+		if up != int64(4*(i+1)) || down != up {
+			t.Errorf("%s wrong cumulative traffic: %d / %d", kind, up, down)
 		}
 		conn.Close()
 	}

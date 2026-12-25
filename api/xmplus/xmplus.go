@@ -345,11 +345,18 @@ func (c *APIClient) ReportSubscriptionTraffic(subscriptionTraffic *[]api.Subscri
 		SetBody(postData).
 		ForceContentType("application/json").
 		Post(path)
-	_, err = c.parseResponse(res, path, err)
-	if err != nil {
-		return err
-	}
+	return reportResult(res, path, err)
+}
 
+// Both panel write endpoints acknowledge committed reports with ret=1.
+func reportResult(res *resty.Response, path string, err error) error {
+	if err != nil || res == nil {
+		return fmt.Errorf("report %s failed", path)
+	}
+	var reply Response
+	if !res.IsSuccess() || json.Unmarshal(res.Body(), &reply) != nil || reply.Ret != 1 {
+		return fmt.Errorf("panel did not acknowledge %s (HTTP %d)", path, res.StatusCode())
+	}
 	return nil
 }
 
@@ -367,21 +374,17 @@ func (c *APIClient) ReportNodeOnlineIPs(onlineSubscriptionList *[]api.OnlineIP) 
 			reportOnline[subscription.UID] = 1
 		}
 	}
-	c.LastReportOnline = reportOnline
 
 	postData := &PostData{Data: data}
 	path := fmt.Sprintf("/api/onlineip/%d", c.NodeID)
 	res, err := c.client.R().
 		SetBody(postData).
-		SetResult(&Response{}).
 		ForceContentType("application/json").
 		Post(path)
-
-	_, err = c.parseResponse(res, path, err)
-	if err != nil {
+	if err = reportResult(res, path, err); err != nil {
 		return err
 	}
-
+	c.LastReportOnline = reportOnline
 	return nil
 }
 

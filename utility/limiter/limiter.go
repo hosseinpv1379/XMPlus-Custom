@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/XMPlusDev/XMPlus/api"
 	"github.com/eko/gocache/lib/v4/cache"
 	"github.com/eko/gocache/lib/v4/marshaler"
 	"github.com/eko/gocache/lib/v4/store"
@@ -17,7 +18,6 @@ import (
 	goCache "github.com/patrickmn/go-cache"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/time/rate"
-	"github.com/XMPlusDev/XMPlus/api"
 )
 
 type SubscriptionInfo struct {
@@ -26,12 +26,19 @@ type SubscriptionInfo struct {
 	DeviceLimit int
 }
 
+type device struct {
+	uid         int
+	connections int
+	seen        bool
+}
+
 type InboundInfo struct {
-	Tag            string
-	NodeSpeedLimit uint64
-	SubscriptionInfo       *sync.Map // Key: Email value: SubscriptionInfo
-	BucketHub      *sync.Map // key: Email, value: *rate.Limiter
-	SubscriptionOnlineIP   *sync.Map // Key: Email, value: {Key: IP, value: UID}
+	Tag              string
+	NodeSpeedLimit   uint64
+	SubscriptionInfo *sync.Map // Key: Email value: SubscriptionInfo
+	BucketHub        *sync.Map // key: Email, value: *rate.Limiter
+	onlineMu         sync.Mutex
+	online           map[string]map[string]*device
 	GlobalIPLimit    struct {
 		config         *IPLimit
 		globalOnlineIP *marshaler.Marshaler
@@ -53,7 +60,7 @@ func (l *Limiter) AddInboundLimiter(tag string, nodeSpeedLimit uint64, serviceLi
 		Tag:            tag,
 		NodeSpeedLimit: nodeSpeedLimit,
 		BucketHub:      new(sync.Map),
-		SubscriptionOnlineIP:   new(sync.Map),
+		online:         make(map[string]map[string]*device),
 	}
 
 	if globalLimit != nil && globalLimit.Enable {
@@ -80,7 +87,7 @@ func (l *Limiter) AddInboundLimiter(tag string, nodeSpeedLimit uint64, serviceLi
 		)
 		inboundInfo.GlobalIPLimit.globalOnlineIP = marshaler.New(cacheManager)
 	}
-	
+
 	serviceMap := new(sync.Map)
 	for _, u := range *serviceList {
 		serviceMap.Store(fmt.Sprintf("%s|%s|%d", tag, u.Email, u.UID), SubscriptionInfo{
@@ -127,99 +134,102 @@ func (l *Limiter) DeleteInboundLimiter(tag string) error {
 	return nil
 }
 
+// A short connection is reported once. Live connections stay in every snapshot
+// until the last dispatch for this subscription and source IP returns.
 func (l *Limiter) GetOnlineDevice(tag string) (*[]api.OnlineIP, error) {
-	var onlineIP []api.OnlineIP
-
-	if value, ok := l.InboundInfo.Load(tag); ok {
-		inboundInfo := value.(*InboundInfo)
-		// Clear Speed Limiter bucket for users who are not online
-		inboundInfo.BucketHub.Range(func(key, value interface{}) bool {
-			email := key.(string)
-			if _, exists := inboundInfo.SubscriptionOnlineIP.Load(email); !exists {
-				inboundInfo.BucketHub.Delete(email)
-			}
-			return true
-		})
-		inboundInfo.SubscriptionOnlineIP.Range(func(key, value interface{}) bool {
-			email := key.(string)
-			ipMap := value.(*sync.Map)
-			ipMap.Range(func(key, value interface{}) bool {
-				uid := value.(int)
-				ip := key.(string)
-				onlineIP = append(onlineIP, api.OnlineIP{UID: uid, IP: ip})
-				return true
-			})
-			inboundInfo.SubscriptionOnlineIP.Delete(email) // Reset online device
-			return true
-		})
-	} else {
+	value, ok := l.InboundInfo.Load(tag)
+	if !ok {
 		return nil, fmt.Errorf("no such inbound in limiter: %s", tag)
 	}
-
-	return &onlineIP, nil
+	in := value.(*InboundInfo)
+	var devices []api.OnlineIP
+	in.onlineMu.Lock()
+	defer in.onlineMu.Unlock()
+	for email, ips := range in.online {
+		for ip, d := range ips {
+			devices = append(devices, api.OnlineIP{UID: d.uid, IP: ip})
+			d.seen = false
+			if d.connections == 0 {
+				delete(ips, ip)
+			}
+		}
+		if len(ips) == 0 {
+			delete(in.online, email)
+		}
+	}
+	in.BucketHub.Range(func(key, _ any) bool {
+		if len(in.online[key.(string)]) == 0 {
+			in.BucketHub.Delete(key)
+		}
+		return true
+	})
+	return &devices, nil
 }
 
-func (l *Limiter) GetUserBucket(tag string, email string, ip string) (limiter *rate.Limiter, SpeedLimit bool, Reject bool) {
-	if value, ok := l.InboundInfo.Load(tag); ok {
-		var (
-			SubscriptionLimit  uint64 = 0
-			deviceLimit, uid int
-		)
-
-		inboundInfo := value.(*InboundInfo)
-		nodeLimit := inboundInfo.NodeSpeedLimit
-
-		if v, ok := inboundInfo.SubscriptionInfo.Load(email); ok {
-			u := v.(SubscriptionInfo)
-			uid = u.UID
-			SubscriptionLimit = u.SpeedLimit
-			deviceLimit = u.DeviceLimit
-		}
-
-		// Local device limit
-		ipMap := new(sync.Map)
-		ipMap.Store(ip, uid)
-		// If any device is online
-		if v, ok := inboundInfo.SubscriptionOnlineIP.LoadOrStore(email, ipMap); ok {
-			ipMap := v.(*sync.Map)
-			// If this is a new ip
-			if _, ok := ipMap.LoadOrStore(ip, uid); !ok {
-				counter := 0
-				ipMap.Range(func(key, value interface{}) bool {
-					counter++
-					return true
-				})
-				if counter > deviceLimit && deviceLimit > 0 {
-					ipMap.Delete(ip)
-					return nil, false, true
-				}
-			}
-		}
-
-		// GlobalLimit
-		if inboundInfo.GlobalIPLimit.config != nil && inboundInfo.GlobalIPLimit.config.Enable {
-			if reject := globalLimit(inboundInfo, email, uid, ip, deviceLimit); reject {
-				return nil, false, true
-			}
-		}
-		
-		// Speed limit
-		limit := determineRate(nodeLimit, SubscriptionLimit) // Determine the speed limit rate
-		if limit > 0 {
-			limiter := rate.NewLimiter(rate.Limit(limit), int(limit)) // Byte/s
-			if v, ok := inboundInfo.BucketHub.LoadOrStore(email, limiter); ok {
-				bucket := v.(*rate.Limiter)
-				return bucket, true, false
-			} else {
-				return limiter, true, false
-			}
-		} else {
-			return nil, false, false
-		}
-	} else {
-		newError("Get Inbound Limiter information failed")
-		return nil, false, false
+func (in *InboundInfo) open(email, ip string, u SubscriptionInfo) (func(), bool) {
+	in.onlineMu.Lock()
+	defer in.onlineMu.Unlock()
+	ips := in.online[email]
+	if ips == nil {
+		ips = make(map[string]*device)
+		in.online[email] = ips
 	}
+	d := ips[ip]
+	if d == nil {
+		if u.DeviceLimit > 0 && len(ips) >= u.DeviceLimit {
+			return nil, false
+		}
+		d = &device{uid: u.UID}
+		ips[ip] = d
+	}
+	d.connections++
+	d.seen = true
+	return func() {
+		in.onlineMu.Lock()
+		defer in.onlineMu.Unlock()
+		d.connections--
+		if d.connections == 0 && !d.seen {
+			delete(ips, ip)
+			if len(ips) == 0 {
+				delete(in.online, email)
+			}
+		}
+	}, true
+}
+
+// Acquire links the per-user limiter to the lifetime of one accepted dispatch.
+func (l *Limiter) Acquire(tag, email, ip string) (*rate.Limiter, func(), bool) {
+	value, ok := l.InboundInfo.Load(tag)
+	if !ok {
+		return nil, nil, false
+	}
+	in := value.(*InboundInfo)
+	v, ok := in.SubscriptionInfo.Load(email)
+	if !ok {
+		return nil, nil, false
+	}
+	u := v.(SubscriptionInfo)
+	if cfg := in.GlobalIPLimit.config; cfg != nil && cfg.Enable && globalLimit(in, email, u.UID, ip, u.DeviceLimit) {
+		return nil, nil, true
+	}
+	release, ok := in.open(email, ip, u)
+	if !ok {
+		return nil, nil, true
+	}
+	limit := determineRate(in.NodeSpeedLimit, u.SpeedLimit)
+	if limit == 0 {
+		return nil, release, false
+	}
+	bucket, _ := in.BucketHub.LoadOrStore(email, rate.NewLimiter(rate.Limit(limit), int(limit)))
+	return bucket.(*rate.Limiter), release, false
+}
+
+func (l *Limiter) GetUserBucket(tag, email, ip string) (*rate.Limiter, bool, bool) {
+	bucket, release, reject := l.Acquire(tag, email, ip)
+	if release != nil {
+		release()
+	}
+	return bucket, bucket != nil, reject
 }
 
 // Global device limit
