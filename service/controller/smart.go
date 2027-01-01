@@ -89,7 +89,7 @@ func smartNode(parent *api.NodeInfo, p api.SmartPort) (*api.NodeInfo, error) {
 	if net == "http" || net == "ws" || net == "httpupgrade" || net == "xhttp" {
 		n.Host = p.Host
 	}
-	n.NoGRPCHeader, n.NoSSEHeader, n.ProxyProtocol, n.HeartbeatPeriod = false, false, false, 0
+	n.NoGRPCHeader, n.NoSSEHeader, n.HeartbeatPeriod = false, false, 0
 	if typ != "Vless" || parent.NodeType != "Vless" {
 		n.Encryption = ""
 	}

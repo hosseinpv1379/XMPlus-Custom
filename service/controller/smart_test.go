@@ -24,6 +24,21 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
+func TestSmartPortInheritsProxyProtocol(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		parent := &api.NodeInfo{NodeType: "Vless", Port: "443", Transport: "tcp", ProxyProtocol: enabled}
+		for _, kind := range []string{"shadowsocks-tcp", "vless-http", "vmess-ws", "trojan-httpupgrade"} {
+			child, err := smartNode(parent, api.SmartPort{Kind: kind, Port: 8444, Security: "none", Path: "/"})
+			if err != nil {
+				t.Fatalf("%s: %v", kind, err)
+			}
+			if child.ProxyProtocol != enabled {
+				t.Errorf("%s: ProxyProtocol = %t, want %t", kind, child.ProxyProtocol, enabled)
+			}
+		}
+	}
+}
+
 func TestSmartPorts(t *testing.T) {
 	target, err := net.Listen("tcp", "127.0.0.1:0")
 	check(t, err)
